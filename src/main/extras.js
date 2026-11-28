@@ -4,6 +4,16 @@ const path = require('path');
 const settings = require('./settings');
 
 // ---- Kick: get the stream's playback URL for the lightweight player -------
+// Kick gives times like "2026-11-28 14:12:05": that's UTC, but without a
+// "Z" JavaScript reads it as local time (hours off, so uptime showed "0m").
+function kickTime(t) {
+  if (!t) return null;
+  const v = String(t).trim();
+  const iso = /^\d{4}-\d\d-\d\d[ T]\d\d:\d\d(:\d\d(\.\d+)?)?$/.test(v) ? v.replace(' ', 'T') + 'Z' : v;
+  const ms = Date.parse(iso);
+  return Number.isFinite(ms) ? new Date(ms).toISOString() : null;
+}
+
 ipcMain.handle('kick:playback', async (_e, slug) => {
   slug = String(slug || '').toLowerCase();
   if (!/^[\w-]{1,40}$/.test(slug)) return { error: 'bad channel name' };
@@ -21,7 +31,7 @@ ipcMain.handle('kick:playback', async (_e, slug) => {
       title: j.livestream.session_title || '',
       viewers: j.livestream.viewer_count || 0,
       game: j.livestream.categories?.[0]?.name || '',
-      startedAt: j.livestream.created_at || j.livestream.start_time || null
+      startedAt: kickTime(j.livestream.start_time || j.livestream.created_at)
     };
   } catch (e) {
     return { error: e.message };

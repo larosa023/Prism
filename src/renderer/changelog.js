@@ -1,6 +1,13 @@
 // What's new in each version, newest first. Shown in the "What's new" window.
 window.PRISM_CHANGELOG = [
   {
+    version: '0.18.8',
+    date: 'Nov 28, 2026',
+    items: [
+      'Fixed the "Live" timer on Kick streams in multi-view (it showed "Live 0m"). Kick sends its start time without a time zone; Prism now reads it as the UTC time it is, instead of your local time.'
+    ]
+  },
+  {
     version: '0.18.7',
     date: 'Nov 24, 2026',
     items: [
