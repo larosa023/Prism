@@ -341,7 +341,7 @@ ipcMain.handle('twitch:clip', async (_e, login, seconds) => {
   const picked = [];
   let total = 0;
   for (let i = state.recent.length - 1; i >= 0 && total < want; i--) { picked.unshift(state.recent[i]); total += state.recent[i].dur; }
-  const dir = path.join(app.getPath('videos'), 'Prism Clips');
+  const dir = clipDir();
   fs.mkdirSync(dir, { recursive: true });
   const stamp = new Date().toISOString().replace(/[:T]/g, '-').slice(0, 19);
   const file = path.join(dir, `${login} ${stamp}.ts`);
@@ -361,11 +361,31 @@ ipcMain.handle('twitch:clip', async (_e, login, seconds) => {
   return { file, seconds: Math.round(saved) };
 });
 ipcMain.handle('clip:show', (_e, file) => require('electron').shell.showItemInFolder(file));
+// Where clips go: the folder picked in Settings, or Videos → Prism Clips.
+// (On many PCs Windows keeps Videos in OneDrive, so clips would sync there.)
+function clipDir() {
+  const { app } = require('electron');
+  const picked = require('./settings').get().clipFolder;
+  if (picked) {
+    try { require('fs').mkdirSync(picked, { recursive: true }); return picked; } catch {}
+  }
+  return require('path').join(app.getPath('videos'), 'Prism Clips');
+}
 ipcMain.handle('clip:folder', () => {
-  const { app, shell } = require('electron');
-  const dir = require('path').join(app.getPath('videos'), 'Prism Clips');
+  const { shell } = require('electron');
+  const dir = clipDir();
   require('fs').mkdirSync(dir, { recursive: true });
   return shell.openPath(dir);
+});
+ipcMain.handle('clip:where', () => clipDir());
+ipcMain.handle('clip:choose-folder', async (e) => {
+  const { dialog, BrowserWindow } = require('electron');
+  const r = await dialog.showOpenDialog(BrowserWindow.fromWebContents(e.sender), {
+    title: 'Save Prism clips in…', defaultPath: clipDir(), properties: ['openDirectory', 'createDirectory']
+  });
+  if (r.canceled || !r.filePaths[0]) return null;
+  require('./settings').set({ clipFolder: r.filePaths[0] });
+  return r.filePaths[0];
 });
 
 ipcMain.on('twitch:stream-forget', (_e, login) => channels.delete(String(login).toLowerCase()));

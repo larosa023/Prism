@@ -76,6 +76,7 @@ const DEFAULTS = {
   chatHideUsers: '',        // people whose messages are hidden
   startWithWindows: false,  // open Prism when you sign in to Windows
   startMinimized: true,     // ...minimized to the taskbar, not over everything
+  clipFolder: '',           // where clips are saved ('' = Videos → Prism Clips)
   lowLatency: true,         // play Twitch streams as close to live as twitch.tv does
   defaultQuality: 'source', // quality new streams open at: 'source' (highest) or 'auto' (fit the tile)
   startMuted: true,         // streams start muted (pick one to hear)

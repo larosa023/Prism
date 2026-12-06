@@ -86,5 +86,7 @@ contextBridge.exposeInMainWorld('prism', {
   },
   youtubeResolveLive: (url) => ipcRenderer.invoke('youtube:resolve-live', url),
   openExternal: (url) => ipcRenderer.invoke('open-external', url),
-  openClipsFolder: () => ipcRenderer.invoke('clip:folder')
+  openClipsFolder: () => ipcRenderer.invoke('clip:folder'),
+  clipWhere: () => ipcRenderer.invoke('clip:where'),
+  chooseClipFolder: () => ipcRenderer.invoke('clip:choose-folder')
 });

@@ -1,6 +1,13 @@
 // What's new in each version, newest first. Shown in the "What's new" window.
 window.PRISM_CHANGELOG = [
   {
+    version: '0.18.9',
+    date: 'Dec 5, 2026',
+    items: [
+      'Choose where clips are saved: Settings → Clip folder → Choose… (Open shows the folder, "Use default" goes back to Videos → Prism Clips). Handy when Windows keeps your Videos folder in OneDrive.'
+    ]
+  },
+  {
     version: '0.18.8',
     date: 'Nov 28, 2026',
     items: [

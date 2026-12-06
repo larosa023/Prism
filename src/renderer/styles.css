@@ -1073,3 +1073,6 @@ body.tw-chat {
 .live-ch .pf-badges { position: absolute; left: -1px; top: 1px; margin: 0; gap: 1px; flex-direction: column; z-index: 2; }
 .live-ch .pf-badges .pf-logo, .live-ch .pf-badges svg { width: 12px; height: 12px; }
 .live-ch .pf-badges .pf-logo { background: var(--bg); border-radius: 3px; box-shadow: 0 0 0 1.5px var(--bg); }
+
+.row-btns { display: flex; gap: 6px; flex: none; }
+#clip-where { word-break: break-all; }

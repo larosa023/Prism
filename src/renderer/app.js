@@ -2508,7 +2508,23 @@
     for (const el of $$('.msg .name')) el.style.color = PrismChat.recolor(el.style.color);
   }
 
+  // Clip folder (Settings): show where clips go, pick another, or go back.
+  function paintClipFolder() {
+    prism.clipWhere().then((p) => { $('#clip-where').textContent = p; $('#clip-where').title = p; }).catch(() => {});
+    $('#clip-reset').hidden = !S.clipFolder;
+  }
+  $('#clip-choose').onclick = async () => {
+    const p = await prism.chooseClipFolder().catch(() => null);
+    if (!p) return;
+    S.clipFolder = p;
+    paintClipFolder();
+    toast('Clips will be saved in ' + p);
+  };
+  $('#clip-open').onclick = () => prism.openClipsFolder();
+  $('#clip-reset').onclick = async () => { await save({ clipFolder: '' }); paintClipFolder(); };
+
   function renderSettings() {
+    paintClipFolder();
     renderThemes();
     $$('[data-setting]').forEach((el) => {
       const v = S[el.dataset.setting];
