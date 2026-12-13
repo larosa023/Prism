@@ -4,8 +4,10 @@
 //  - Ads: Twitch and Kick (Amazon IVS) both stitch ads into the stream. An ad
 //    break is announced by an EXT-X-DATERANGE whose class contains "stitched"
 //    ("twitch-stitched-ad", "live-video-net-stitched-ad"), and every ad
-//    segment's #EXTINF title is something other than "live". Ad segments are
-//    dropped here.
+//    segment's #EXTINF title is something other than "live" (or its time
+//    falls inside the announced break). Ad segments are dropped here. When
+//    nothing but ads has arrived yet (a pre-roll), splice() returns null: the
+//    caller waits and asks again instead of showing the ad.
 //  - Switching copies of a stream (Twitch's ad-free backup during an ad):
 //    every segment gets Prism's own running number, video already shown (by
 //    its timestamp) is skipped, and a "discontinuity" marks each switch so the
@@ -31,7 +33,22 @@
     return false;
   }
 
+  // The time spans of announced ad breaks: [start, end] in ms.
+  function adRanges(text) {
+    const out = [];
+    for (const m of text.matchAll(/^#EXT-X-DATERANGE:[^\n]*/gm)) {
+      const line = m[0];
+      if (!/stitched/i.test(line)) continue;
+      const start = Date.parse((/START-DATE="([^"]+)"/.exec(line) || [])[1] || '');
+      const dur = parseFloat((/(?:^|,)(?:PLANNED-)?DURATION=([\d.]+)/.exec(line.slice(17)) || [])[1]);
+      if (start && dur > 0) out.push([start, start + dur * 1000]);
+    }
+    return out;
+  }
+
   function parsePlaylist(text, withPrefetch) {
+    const ranges = adRanges(text);
+    const inBreak = (pdt) => !!pdt && ranges.some(([a, b]) => pdt >= a - 100 && pdt < b - 100);
     const lines = text.split('\n');
     const header = [];
     const segs = [];
@@ -58,7 +75,7 @@
       if (!line.startsWith('#')) {
         const inf = tags.find((t) => t.startsWith('#EXTINF')) || '';
         const pdtTag = tags.find((t) => t.startsWith('#EXT-X-PROGRAM-DATE-TIME:'));
-        segs.push({ uri: line, key: line, tags, map, dur: parseFloat(inf.slice(8)) || 2, pdt: pdtTag ? Date.parse(pdtTag.slice(25)) || 0 : 0, ad: isAdInf(inf) });
+        segs.push({ uri: line, key: line, tags, map, dur: parseFloat(inf.slice(8)) || 2, pdt: pdtTag ? Date.parse(pdtTag.slice(25)) || 0 : 0, ad: isAdInf(inf) || inBreak(pdtTag ? Date.parse(pdtTag.slice(25)) : 0) });
         tags = [];
       } else tags.push(line);
     }
@@ -74,7 +91,14 @@
     segs.forEach((sg, i) => { if (lvl.seqOf.has(sg.key)) lastKnown = i; });
     segs.forEach((sg, i) => { if (ads && sg.ad && i > lastKnown && lvl.segs.length) lvl.adGap = true; });
     for (const sg of segs) {
-      if (sg.ad && !keepAds) continue;
+      if (sg.ad && !keepAds) {
+        // An early segment handed out just before the break turned out to be
+        // the first ad: mark it a "gap" (the player won't load it again) and
+        // tell the caller, which throws away what was already downloaded.
+        const e = lvl.seqOf.has(sg.key) && lvl.segs.find((x) => x.key === sg.key);
+        if (e && !e.gap) { e.gap = true; e.prefetch = false; lvl.flush.push(e.seq); }
+        continue;
+      }
       if (lvl.seqOf.has(sg.key)) {
         // A segment listed early is now finished: take its real details
         // (length and time), but keep the address the player already knows
@@ -98,7 +122,7 @@
     // Keep the newest ~30 s worth, and forget older numbers.
     while (lvl.segs.length > 15) lvl.seqOf.delete(lvl.segs.shift().key);
     const win = lvl.segs.slice(-8);
-    if (!win.length) return text;
+    if (!win.length) return null; // only ads so far: the caller waits
     const first = win[0].seq;
     const discBefore = lvl.disc.filter((d) => d < first).length;
     // Twitch says segments can be 6 s though they're 2 s; the player paces
@@ -115,12 +139,13 @@
     for (const sg of win) {
       if (lvl.disc.includes(sg.seq)) { out.push('#EXT-X-DISCONTINUITY'); lastMap = null; }
       if (sg.map && sg.map !== lastMap) { out.push(sg.map); lastMap = sg.map; }
+      if (sg.gap) out.push('#EXT-X-GAP');
       out.push(...sg.tags, sg.uri);
     }
     return '#EXTM3U\n' + out.join('\n') + '\n';
   }
 
-  function newLevel() { return { seqOf: new Map(), segs: [], disc: [], next: 1, lastPdt: 0, src: null, adGap: false }; }
+  function newLevel() { return { seqOf: new Map(), segs: [], disc: [], next: 1, lastPdt: 0, src: null, adGap: false, flush: [] }; }
   function levelState(state, url) {
     let lvl = state.levels.get(url);
     if (!lvl) { lvl = newLevel(); state.levels.set(url, lvl); }
@@ -128,7 +153,7 @@
   }
   const mapUri = (mapLine) => { const m = /URI="([^"]+)"/.exec(mapLine || ''); return m ? m[1] : null; };
 
-  const api = { PREFETCH_MARK, isAdInf, hasAds, parsePlaylist, splice, newLevel, levelState, mapUri };
+  const api = { PREFETCH_MARK, isAdInf, hasAds, adRanges, parsePlaylist, splice, newLevel, levelState, mapUri };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.PrismSplice = api;
 })(typeof self !== 'undefined' ? self : this);

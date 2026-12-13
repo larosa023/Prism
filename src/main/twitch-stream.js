@@ -10,8 +10,12 @@ const crypto = require('crypto');
 const CLIENT_ID = 'kimne78kx3ncx6brgo4mv6wki5h1ko';
 const TOKEN_HASH = 'ed230aa1e33e07eebb8928504583da78a5173989fadfb1ac94be06a04f3cdbe9';
 const MAIN_PLAYER_TYPE = 'popout';
-// In the order Twitch is least likely to put ads on them (as of 2026).
-const BACKUP_PLAYER_TYPES = ['embed', 'autoplay', 'picture-by-picture'];
+// Ad-free backups, in the order Twitch is least likely to put ads on them
+// (checked Dec 2026: signed-out "site" and "popout" had no pre-rolls while
+// "embed" and "autoplay" had them on about half the top channels). Backups
+// are always fetched signed out: a signed-in viewer without a sub gets ads on
+// every kind.
+const BACKUP_PLAYER_TYPES = ['site', 'popout', 'embed', 'picture-by-picture', 'autoplay'];
 
 const deviceId = crypto.randomBytes(16).toString('hex');
 const channels = new Map(); // login -> { variants: Map(url -> {res, bw}), backups: Map(type -> {master, at}), inAd }
@@ -98,7 +102,7 @@ async function backupMaster(login, state, type) {
   if (b?.pending) return b.pending;
   const pending = (async () => {
     try {
-      const tok = await accessToken(login, type, type !== 'autoplay');
+      const tok = await accessToken(login, type, false);
       const m = await fetchText(usherUrl(login, tok));
       if (m.status !== 200) return null;
       const fresh = { variants: parseMaster(m.text), at: Date.now() };
@@ -122,7 +126,14 @@ async function backupMediaPlaylist(login, state, currentUrl) {
     const v = b?.variants && closestVariant(b.variants, target);
     if (!v) return null;
     const media = await fetchText(v.url);
-    return media.status === 200 && !hasAds(media.text) ? { type, text: media.text, url: v.url } : null;
+    if (media.status !== 200) return null;
+    if (hasAds(media.text)) {
+      // Each new viewing session has its own chance of a pre-roll: drop
+      // this one (if it's had 10 s) so the next try starts a fresh session.
+      if (Date.now() - b.at > 10000) state.backups.delete(type);
+      return null;
+    }
+    return { type, text: media.text, url: v.url };
   });
   for (const t of tries) {
     const r = await t.catch(() => null);
@@ -200,14 +211,24 @@ ipcMain.handle('twitch:stream-playlist', async (_e, login, url, opts) => {
       // Keep the backups fresh for the next ad break.
       if (BACKUP_PLAYER_TYPES.some((t) => Date.now() - (state.backups.get(t)?.at || 0) > 4 * 60 * 1000)) prewarmBackups(login, state);
       const text = splice(lvl, r.text, 'main', prefetch);
+      if (!text) return { wait: true };
       return adEnded ? { text, adEnded: true } : { text };
     }
     state.inAd = true;
     const backup = await backupMediaPlaylist(login, state, url);
-    if (backup) { rememberSegments(state, backup.text, backup.url); return { text: splice(lvl, backup.text, 'backup:' + backup.type, prefetch), ad: 'swapped' }; }
-    // No backup without ads: drop the ad segments (the picture waits).
+    if (backup) {
+      rememberSegments(state, backup.text, backup.url);
+      // (an early segment from the main copy may have been the first ad)
+      splice(lvl, r.text, 'main', false);
+      const flush = lvl.flush.splice(0);
+      return { text: splice(lvl, backup.text, 'backup:' + backup.type, prefetch), ad: 'swapped', flush };
+    }
+    // No backup without ads: drop the ad segments (the picture waits). If
+    // nothing but ads has come yet (a pre-roll), the player is told to wait
+    // and ask again rather than being handed the ad.
     const text = splice(lvl, r.text, 'main');
-    return { text, ad: 'stripped' };
+    const flush = lvl.flush.splice(0);
+    return text ? { text, ad: 'stripped', flush } : { wait: true, ad: 'stripped' };
   } catch (e) {
     return { error: e.message };
   }

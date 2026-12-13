@@ -36,35 +36,61 @@
   function makeKickLoader(Base, player) {
     const state = player.kickState || (player.kickState = { levels: new Map() });
     const abs = (u, base) => { try { return new URL(u, base).href; } catch { return u; } };
-    return class extends Base {
+    // A wrapper around hls.js's own loader: when nothing but ads has arrived
+    // yet (a pre-roll), it asks Kick again every 2 s (a fresh request each
+    // time) instead of handing the player the ad.
+    return class KickPlaylistLoader {
+      constructor(cfg) { this.cfg = cfg; this.inner = new Base(cfg); this.timer = 0; this.dead = false; }
+      get stats() { return this.inner.stats; }
+      get context() { return this.inner.context; }
+      abort() { this.dead = true; clearTimeout(this.timer); this.inner.abort(); }
+      destroy() { this.dead = true; clearTimeout(this.timer); this.inner.destroy(); }
+      getCacheAge() { return this.inner.getCacheAge ? this.inner.getCacheAge() : null; }
+      getResponseHeader(name) { return this.inner.getResponseHeader ? this.inner.getResponseHeader(name) : null; }
       load(context, config, callbacks) {
-        const onSuccess = callbacks.onSuccess;
-        callbacks = { ...callbacks, onSuccess: (response, stats, ctx, net) => {
-          if (typeof response.data === 'string' && response.data.includes('#EXTINF')) {
-            const base = context.url;
-            // Full addresses, so the same segment always has the same name.
-            let text = response.data.split('\n').map((raw) => {
-              const line = raw.trim();
-              if (line && !line.startsWith('#')) return abs(line, base);
-              const pf = /^(#EXT-X-(?:TWITCH-)?PREFETCH:)(.+)$/.exec(line);
-              if (pf) return pf[1] + abs(pf[2].trim(), base);
-              return raw.replace(/^(#EXT-X-MAP:.*URI=")([^"]+)/, (_m, a, u) => a + abs(u, base));
-            }).join('\n');
-            const prefetch = window.PRISM_LOW_LATENCY !== false && !player.noPrefetch;
-            if (prefetch && /#EXT-X-(?:TWITCH-)?PREFETCH:/.test(text) && !player.earlyKick) {
-              // Kick has early segments too: same cushion as Twitch.
-              player.earlyKick = true;
-              try { player.hls.targetLatency = liveSync('twitch'); } catch {}
+        const waitStart = Date.now();
+        const attempt = () => {
+          this.inner.load(context, config, { ...callbacks, onSuccess: (response, stats, ctx, net) => {
+            if (this.dead) return;
+            if (typeof response.data === 'string' && response.data.includes('#EXTINF')) {
+              const base = context.url;
+              // Full addresses, so the same segment always has the same name.
+              const text = response.data.split('\n').map((raw) => {
+                const line = raw.trim();
+                if (line && !line.startsWith('#')) return abs(line, base);
+                const pf = /^(#EXT-X-(?:TWITCH-)?PREFETCH:)(.+)$/.exec(line);
+                if (pf) return pf[1] + abs(pf[2].trim(), base);
+                return raw.replace(/^(#EXT-X-MAP:.*URI=")([^"]+)/, (_m, a, u) => a + abs(u, base));
+              }).join('\n');
+              const prefetch = window.PRISM_LOW_LATENCY !== false && !player.noPrefetch;
+              if (prefetch && /#EXT-X-(?:TWITCH-)?PREFETCH:/.test(text) && !player.earlyKick) {
+                // Kick has early segments too: same cushion as Twitch.
+                player.earlyKick = true;
+                try { player.hls.targetLatency = liveSync('twitch'); } catch {}
+              }
+              const block = window.PRISM_KICK_ADS !== false;
+              const ads = block && PrismSplice.hasAds(text);
+              const out = PrismSplice.splice(PrismSplice.levelState(state, base), text, 'kick', prefetch, !block);
+              if (ads && !player.kickInAd) { player.kickInAd = true; player.adNotice('stripped'); }
+              else if (!ads && player.kickInAd) { player.kickInAd = false; player.adNotice('ended'); }
+              if (out === null) {
+                if (Date.now() - waitStart > 180000) return callbacks.onError({ code: 0, text: 'still only ads after 3 minutes' }, context, net, stats);
+                this.timer = setTimeout(() => {
+                  if (this.dead) return;
+                  try { this.inner.destroy(); } catch {}
+                  this.inner = new Base(this.cfg);
+                  attempt();
+                }, 2000);
+                return;
+              }
+              response.data = out;
+              const lvl = PrismSplice.levelState(state, base);
+              if (lvl.flush.length) player.dropAd(lvl.flush.splice(0));
             }
-            const block = window.PRISM_KICK_ADS !== false;
-            const ads = block && PrismSplice.hasAds(text);
-            response.data = PrismSplice.splice(PrismSplice.levelState(state, base), text, 'kick', prefetch, !block);
-            if (ads && !player.kickInAd) { player.kickInAd = true; player.adNotice('stripped'); }
-            else if (!ads && player.kickInAd) { player.kickInAd = false; player.adNotice('ended'); }
-          }
-          onSuccess(response, stats, ctx, net);
-        } };
-        super.load(context, config, callbacks);
+            callbacks.onSuccess(response, stats, ctx, net);
+          } });
+        };
+        attempt();
       }
     };
   }
@@ -130,31 +156,51 @@
         // If the backend never answers, report a timeout so hls.js asks again
         // (otherwise the stream would sit frozen waiting forever).
         let settled = false;
-        const timer = setTimeout(() => {
-          if (settled || this.aborted) return;
-          settled = true;
-          callbacks.onTimeout ? callbacks.onTimeout(stats, context, null) : callbacks.onError({ code: 0, text: 'timeout' }, context, null, stats);
-        }, 12000);
-        const job = context.url.startsWith(MASTER_PREFIX)
-          ? prism.twitchStream.master(login).then((r) => (r.master ? { text: r.master } : r))
-          : prism.twitchStream.playlist(login, context.url, { prefetch: window.PRISM_LOW_LATENCY !== false && !player?.noPrefetch });
-        job.then((r) => {
+        let timer = 0;
+        const armTimer = () => {
           clearTimeout(timer);
-          if (this.aborted || settled) return;
+          timer = setTimeout(() => {
+            if (settled || this.aborted) return;
+            settled = true;
+            callbacks.onTimeout ? callbacks.onTimeout(stats, context, null) : callbacks.onError({ code: 0, text: 'timeout' }, context, null, stats);
+          }, 12000);
+        };
+        const waitStart = Date.now();
+        const ask = () => {
+          armTimer();
+          return context.url.startsWith(MASTER_PREFIX)
+            ? prism.twitchStream.master(login).then((r) => (r.master ? { text: r.master } : r))
+            : prism.twitchStream.playlist(login, context.url, { prefetch: window.PRISM_LOW_LATENCY !== false && !player?.noPrefetch });
+        };
+        // Nothing but ads so far (a pre-roll, with no ad-free copy to swap
+        // to): keep asking every 2 s instead of handing the player the ad.
+        const settle = (r) => {
+          if (this.aborted || settled) { clearTimeout(timer); return; }
+          if (r?.wait && Date.now() - waitStart < 180000) {
+            if (r.ad) onAd(r.ad);
+            clearTimeout(timer);
+            setTimeout(() => { if (!this.aborted && !settled) ask().then(settle, fail); }, 2000);
+            return;
+          }
+          clearTimeout(timer);
+          if (r?.wait) r = { error: 'still only ads after 3 minutes' };
           settled = true;
           stats.loading.first = stats.loading.end = performance.now();
           if (r.offline) return callbacks.onError({ code: 404, text: 'offline' }, context, null, stats);
           if (!r.text) return callbacks.onError({ code: r.status || 0, text: r.error || 'failed' }, context, null, stats);
           if (r.ad) onAd(r.ad);
           else if (r.adEnded) onAd('ended');
+          if (r.flush?.length) player?.dropAd(r.flush);
           stats.loaded = stats.total = r.text.length;
           callbacks.onSuccess({ url: context.url, data: r.text }, stats, context, null);
-        }).catch((e) => {
+        };
+        const fail = (e) => {
           clearTimeout(timer);
           if (this.aborted || settled) return;
           settled = true;
           callbacks.onError({ code: 0, text: String(e) }, context, null, stats);
-        });
+        };
+        ask().then(settle, fail);
       }
     };
   }
@@ -437,17 +483,36 @@
       clearTimeout(this.adTimer);
       if (kind !== 'stripped') { this.adTimer = setTimeout(() => this.onStatus(''), 6000); return; }
       // An ad that's cut out leaves the picture waiting once the video already
-      // here runs out: keep saying so until it plays again (20 s at most).
+      // here runs out: keep saying so until it plays again.
       const since = Date.now();
       let waited = false;
       const check = () => {
         if (this.destroyed) return;
         const v = this.video;
         if (v.readyState < 3) waited = true;
-        if ((waited && v.readyState >= 3 && !v.paused) || Date.now() - since > 20000) return this.onStatus('');
+        if ((waited && v.readyState >= 3 && !v.paused) || Date.now() - since > 180000) return this.onStatus('');
         this.adTimer = setTimeout(check, 500);
       };
       this.adTimer = setTimeout(check, 500);
+    }
+
+    // Segments (by number) that turned out to be ads after the player had
+    // already fetched them early: throw away what's buffered from there on,
+    // so the ad never plays. The playlist marks them as gaps, so they aren't
+    // fetched again; the player steps over the hole.
+    dropAd(seqs) {
+      setTimeout(() => {
+        const hls = this.hls;
+        if (!hls || this.destroyed) return;
+        let start = Infinity;
+        for (const lv of hls.levels || []) {
+          for (const f of lv.details?.fragments || []) if (seqs.includes(f.sn)) start = Math.min(start, f.start);
+        }
+        if (!isFinite(start)) return;
+        const now = this.video.currentTime;
+        const from = Math.max(start, now + 0.05);
+        try { hls.trigger(Hls.Events.BUFFER_FLUSHING, { startOffset: from, endOffset: Infinity, type: null }); } catch {}
+      }, 50);
     }
 
     setQuality(q) { this.quality = q; this.lowSince = 0; this.applyQuality(); }

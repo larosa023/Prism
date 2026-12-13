@@ -1,6 +1,16 @@
 // What's new in each version, newest first. Shown in the "What's new" window.
 window.PRISM_CHANGELOG = [
   {
+    version: '0.19.1',
+    date: 'Dec 13, 2026',
+    items: [
+      'Fixed ads still playing in multi-view on Twitch and Kick. When a stream opened straight into an ad (a pre-roll), there was no real video to fall back on yet, so the ad was passed through. Now the player waits with a note on screen and starts on the stream itself; you never see the ad.',
+      'Mid-rolls: changing quality during an ad break could let the ad through. Fixed. Also, the first second or two of an ad that low latency had already fetched is now thrown away before it plays.',
+      'Twitch: the ad-free backup streams are now fetched signed out (Twitch gives signed-in viewers without a sub ads on every kind) and tried in the order that\'s cleanest right now. If they all happen to have an ad, Prism keeps trying fresh ones.',
+      'Ad breaks are also recognised by the time span Twitch and Kick announce, not just by how each piece is labelled.'
+    ]
+  },
+  {
     version: '0.19.0',
     date: 'Dec 12, 2026',
     items: [
