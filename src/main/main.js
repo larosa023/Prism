@@ -112,6 +112,7 @@ function googleSignInFix(ses) {
 
 const YOUTUBE_PRELOAD = path.join(__dirname, '..', 'preload', 'youtube.js');
 const KICK_CHAT_PRELOAD = path.join(__dirname, '..', 'preload', 'kick-chat.js');
+const KICK_PLAYER_PRELOAD = path.join(__dirname, '..', 'preload', 'kick-player.js');
 function setupSession(ses, key) {
   ses.setUserAgent(CHROME_UA);
   googleSignInFix(ses);
@@ -122,6 +123,8 @@ function setupSession(ses, key) {
   if (key === 'kick') {
     try { ses.registerPreloadScript({ type: 'frame', id: 'prism-kick-chat', filePath: KICK_CHAT_PRELOAD }); }
     catch { ses.setPreloads([...ses.getPreloads(), KICK_CHAT_PRELOAD]); }
+    try { ses.registerPreloadScript({ type: 'frame', id: 'prism-kick-player', filePath: KICK_PLAYER_PRELOAD }); }
+    catch { ses.setPreloads([...ses.getPreloads(), KICK_PLAYER_PRELOAD]); }
   }
   ses.setPermissionRequestHandler((_wc, permission, cb) => {
     cb(['fullscreen', 'clipboard-sanitized-write', 'pointerLock'].includes(permission));
@@ -129,6 +132,10 @@ function setupSession(ses, key) {
   ses.setPermissionCheckHandler((_wc, permission) => ['fullscreen', 'clipboard-sanitized-write'].includes(permission));
   adblock.attach(ses, { skipCsp: key === 'youtube' });
 }
+
+// Kick's pages ask whether to cut out the ads Kick stitches into its video.
+const KICK_AD_SCRIPT = require('../shared/ad-hook').pageScript({ hosts: 'live-video\\.net|kick\\.com|amazonaws\\.com|cloudfront\\.net' });
+ipcMain.on('kick:ads-config', (e) => { e.returnValue = settings.get().kickAds !== false ? { block: true, script: KICK_AD_SCRIPT } : { block: false }; });
 
 // Settings the YouTube page script needs before the page starts.
 ipcMain.on('youtube:config', (e) => {

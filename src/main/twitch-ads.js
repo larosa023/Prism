@@ -1,12 +1,16 @@
 // Twitch ad handling. By default Prism runs pixeltris's TwitchAdSolutions
-// script (video-swap-new), the same one uBlock Origin loads through
-// "userResourcesLocation" + twitch.tv##+js(twitch-videoad).
+// script (vaft), the same one uBlock Origin loads through
+// "userResourcesLocation" + twitch.tv##+js(twitch-videoad). The project was
+// archived in March 2026, so a copy ships with Prism (vendor/vaft.js) and is
+// used whenever the download isn't available.
 const { app, ipcMain, net } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const settings = require('./settings');
+const BUILTIN_SCRIPT = require('../shared/ad-hook').pageScript({ hosts: 'ttvnw\\.net|twitch\\.tv' });
 
-const DEFAULT_URL = 'https://raw.githubusercontent.com/pixeltris/TwitchAdSolutions/master/video-swap-new/video-swap-new-ublock-origin.js';
+const DEFAULT_URL = 'https://raw.githubusercontent.com/pixeltris/TwitchAdSolutions/master/vaft/vaft-ublock-origin.js';
+const OLD_DEFAULT_URLS = ['https://raw.githubusercontent.com/pixeltris/TwitchAdSolutions/master/video-swap-new/video-swap-new-ublock-origin.js'];
 const MAX_AGE = 12 * 60 * 60 * 1000;
 
 let code = '';
@@ -48,6 +52,16 @@ function loadCache() {
   return false;
 }
 
+// The copy that ships with Prism.
+function useBundled(error) {
+  try {
+    code = fs.readFileSync(path.join(__dirname, 'vendor', 'vaft.js'), 'utf8');
+    describe(code, 'built-in copy', null);
+    status.error = error || null;
+    status.bundled = true;
+  } catch {}
+}
+
 const scriptUrl = () => (settings.get().twitchAdScriptUrl || DEFAULT_URL).trim();
 
 async function refresh(force = false) {
@@ -69,13 +83,18 @@ async function refresh(force = false) {
     fs.writeFileSync(cacheFile() + '.json', JSON.stringify({ url, updated }));
     describe(code, url, updated);
   } catch (e) {
-    status = { ...status, error: e.message }; // keep using the cached copy if we have one
+    // Keep using the cached copy if there is one, otherwise the built-in one.
+    if (!code) useBundled(e.message);
+    else status = { ...status, error: e.message };
   }
   return status;
 }
 
 function init() {
+  // Settings still pointing at the old default script move to the new one.
+  if (OLD_DEFAULT_URLS.includes((settings.get().twitchAdScriptUrl || '').trim())) settings.set({ twitchAdScriptUrl: DEFAULT_URL });
   loadCache();
+  if (!code) useBundled();
   refresh(false);
   setInterval(() => refresh(true), MAX_AGE).unref?.();
 
@@ -83,7 +102,7 @@ function init() {
   // before any of Twitch's own code.
   ipcMain.on('twitch:adscript-sync', (e) => {
     const s = settings.get();
-    e.returnValue = { method: s.twitchAdMethod, code: s.twitchAdMethod === 'tas' ? code : '', previews: s.twitchPreviews };
+    e.returnValue = { method: s.twitchAdMethod, code: s.twitchAdMethod === 'tas' ? code : '', builtin: s.twitchAdMethod === 'off' ? '' : BUILTIN_SCRIPT, previews: s.twitchPreviews };
   });
   ipcMain.handle('twitch:adscript-status', () => ({ ...status, defaultUrl: DEFAULT_URL }));
   ipcMain.handle('twitch:adscript-refresh', () => refresh(true));

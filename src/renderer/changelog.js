@@ -1,6 +1,17 @@
 // What's new in each version, newest first. Shown in the "What's new" window.
 window.PRISM_CHANGELOG = [
   {
+    version: '0.19.0',
+    date: 'Dec 12, 2026',
+    items: [
+      'Kick ads are blocked again. Kick started putting ads inside the video itself (like Twitch does), which filter lists can\'t catch. Prism now cuts them out, in its own player and on the Kick tab. The picture pauses briefly where an ad would have played, with a note saying so. Settings → Ad blocking → Kick ads turns it off.',
+      'Twitch ad blocking updated for Twitch\'s latest ad format: ads are spotted by the newer markers, and the ad-free backup stream Twitch is least likely to put ads on is tried first.',
+      'The Twitch tab now uses the newest TwitchAdSolutions script (vaft). The project stopped updating in March, so a copy now ships with Prism and is used if the download ever fails. If you were on the old default script, you\'re moved over automatically.',
+      'Clips work with Twitch\'s newer stream format (saved as .mp4), and ad segments are never saved into a clip.',
+      'Polish: with nothing playing, multi-view hides the empty chat column and the stream-only buttons; the TwitchAdSolutions script address now sits right under the Twitch ads setting.'
+    ]
+  },
+  {
     version: '0.18.9',
     date: 'Dec 5, 2026',
     items: [

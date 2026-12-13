@@ -10,9 +10,8 @@ const crypto = require('crypto');
 const CLIENT_ID = 'kimne78kx3ncx6brgo4mv6wki5h1ko';
 const TOKEN_HASH = 'ed230aa1e33e07eebb8928504583da78a5173989fadfb1ac94be06a04f3cdbe9';
 const MAIN_PLAYER_TYPE = 'popout';
-const BACKUP_PLAYER_TYPES = ['autoplay', 'picture-by-picture', 'embed'];
-const AD_SIGNIFIER = 'stitched-ad';
-const LIVE_SIGNIFIER = ',live';
+// In the order Twitch is least likely to put ads on them (as of 2026).
+const BACKUP_PLAYER_TYPES = ['embed', 'autoplay', 'picture-by-picture'];
 
 const deviceId = crypto.randomBytes(16).toString('hex');
 const channels = new Map(); // login -> { variants: Map(url -> {res, bw}), backups: Map(type -> {master, at}), inAd }
@@ -91,32 +90,6 @@ async function fetchText(url) {
   return { status: res.status, text: res.status === 200 ? await res.text() : '' };
 }
 
-// Remove ad segments: each segment is its tag lines plus the URI line.
-function stripAds(text) {
-  const lines = text.split('\n');
-  const out = [];
-  let block = [];
-  let segIsAd = false;
-  let removed = 0;
-  let headerDone = false;
-  for (const line of lines) {
-    if (line.startsWith('#EXT-X-DATERANGE') && line.includes(AD_SIGNIFIER)) continue;
-    if (line.startsWith('#EXT-X-TWITCH-PREFETCH')) continue;
-    if (!headerDone && !line.startsWith('#EXT-X-PROGRAM-DATE-TIME') && !line.startsWith('#EXTINF')) { out.push(line); continue; }
-    headerDone = true;
-    if (line.startsWith('#EXTINF')) segIsAd = !line.includes(LIVE_SIGNIFIER);
-    block.push(line);
-    if (line && !line.startsWith('#')) {
-      if (segIsAd) removed++;
-      else out.push(...block);
-      block = [];
-      segIsAd = false;
-    }
-  }
-  out.push(...block);
-  return { text: out.join('\n'), removed };
-}
-
 // The ad-free backup streams' lists of qualities, kept ready so an ad break
 // doesn't have to wait for them (each takes a Twitch pass plus a request).
 async function backupMaster(login, state, type) {
@@ -149,7 +122,7 @@ async function backupMediaPlaylist(login, state, currentUrl) {
     const v = b?.variants && closestVariant(b.variants, target);
     if (!v) return null;
     const media = await fetchText(v.url);
-    return media.status === 200 && !media.text.includes(AD_SIGNIFIER) ? { type, text: media.text } : null;
+    return media.status === 200 && !hasAds(media.text) ? { type, text: media.text, url: v.url } : null;
   });
   for (const t of tries) {
     const r = await t.catch(() => null);
@@ -160,95 +133,10 @@ async function backupMediaPlaylist(login, state, currentUrl) {
 
 // ---- One smooth stream out of two ------------------------------------------
 // During an ad break the player is fed a different copy of the stream (the
-// ad-free backup), whose segments are numbered differently and start a few
-// seconds in the past. Fed in raw, that made the player stall for ~10 s. So
-// every segment the player sees gets Prism's own running number, video
-// already shown (by its timestamp) is skipped, and a "discontinuity" marks
-// each switch so the player carries on without a hitch.
-// Twitch lists the next one or two segments before they're finished
-// ("#EXT-X-TWITCH-PREFETCH"); twitch.tv starts fetching them early, which is
-// how it stays ~2 s closer to live. With low latency on, Prism lists them as
-// ordinary segments, marked so the player knows to wait for them (the
-// segment loader retries a "not ready yet") and replaced by the finished
-// segment's own entry once Twitch lists it.
-const PREFETCH_MARK = '#prism-prefetch';
-function parsePlaylist(text, withPrefetch) {
-  const lines = text.split('\n');
-  const header = [];
-  const segs = [];
-  let tags = [];
-  let started = false;
-  for (const raw of lines) {
-    const line = raw.trimEnd();
-    if (!line) continue;
-    if (line.startsWith('#EXT-X-TWITCH-PREFETCH:')) {
-      const last = segs[segs.length - 1];
-      if (!withPrefetch || !last) continue;
-      const url = line.slice('#EXT-X-TWITCH-PREFETCH:'.length).trim();
-      const pdt = last.pdt ? last.pdt + last.dur * 1000 : 0;
-      segs.push({ uri: url + PREFETCH_MARK, key: url, prefetch: true, dur: last.dur, pdt, ad: false,
-        tags: [...(pdt ? [`#EXT-X-PROGRAM-DATE-TIME:${new Date(pdt).toISOString()}`] : []), `#EXTINF:${last.dur.toFixed(3)},live`] });
-      continue;
-    }
-    if (/^#EXT-X-(MEDIA-SEQUENCE|DISCONTINUITY-SEQUENCE|DISCONTINUITY$|ENDLIST)/.test(line)) continue;
-    if (line.startsWith('#EXT-X-DATERANGE') && line.includes(AD_SIGNIFIER)) continue;
-    if (!started && !line.startsWith('#EXTINF') && !line.startsWith('#EXT-X-PROGRAM-DATE-TIME')) { header.push(line); continue; }
-    started = true;
-    if (!line.startsWith('#')) {
-      const inf = tags.find((t) => t.startsWith('#EXTINF')) || '';
-      const pdtTag = tags.find((t) => t.startsWith('#EXT-X-PROGRAM-DATE-TIME:'));
-      segs.push({ uri: line, key: line, tags, dur: parseFloat(inf.slice(8)) || 2, pdt: pdtTag ? Date.parse(pdtTag.slice(25)) || 0 : 0, ad: !inf.includes(LIVE_SIGNIFIER) });
-      tags = [];
-    } else tags.push(line);
-  }
-  return { header, segs };
-}
-function splice(lvl, text, src, withPrefetch) {
-  const { header, segs } = parsePlaylist(text, withPrefetch && !text.includes(AD_SIGNIFIER));
-  for (const sg of segs) {
-    if (sg.ad) continue;
-    if (lvl.seqOf.has(sg.key)) {
-      // A segment listed early is now finished: take Twitch's details for it
-      // (real length and time), but keep the address the player already
-      // knows (a changed address for the same segment makes it give up).
-      if (!sg.prefetch) {
-        const e = lvl.segs.find((x) => x.key === sg.key);
-        if (e?.prefetch) { e.prefetch = false; e.tags = sg.tags; }
-      }
-      continue;
-    }
-    // Already played this moment (from the other copy of the stream)?
-    if (sg.pdt && lvl.lastPdt && sg.pdt <= lvl.lastPdt + 250) continue;
-    const seq = lvl.next++;
-    lvl.seqOf.set(sg.key, seq);
-    if (lvl.src && lvl.src !== src) lvl.disc.push(seq);
-    lvl.src = src;
-    if (sg.pdt) lvl.lastPdt = sg.pdt;
-    lvl.segs.push({ seq, key: sg.key, uri: sg.uri, tags: sg.tags, prefetch: !!sg.prefetch });
-  }
-  // Keep the newest ~30 s worth, and forget older numbers.
-  while (lvl.segs.length > 15) lvl.seqOf.delete(lvl.segs.shift().key);
-  const win = lvl.segs.slice(-8);
-  if (!win.length) return text;
-  const first = win[0].seq;
-  const discBefore = lvl.disc.filter((d) => d < first).length;
-  // Twitch says segments can be 6 s though they're 2 s; the player uses this
-  // to pace playlist checks and how much extra delay a hiccup adds, so give
-  // it the real length.
-  const longest = Math.max(1, ...win.map((sg) => parseFloat((sg.tags.find((t) => t.startsWith('#EXTINF')) || '').slice(8)) || 2));
-  const head = header.filter((l) => l !== '#EXTM3U').map((l) => (l.startsWith('#EXT-X-TARGETDURATION:') ? `#EXT-X-TARGETDURATION:${Math.ceil(longest)}` : l));
-  const out = [...head, `#EXT-X-MEDIA-SEQUENCE:${first}`, `#EXT-X-DISCONTINUITY-SEQUENCE:${discBefore}`];
-  for (const sg of win) {
-    if (lvl.disc.includes(sg.seq)) out.push('#EXT-X-DISCONTINUITY');
-    out.push(...sg.tags, sg.uri);
-  }
-  return '#EXTM3U\n' + out.join('\n') + '\n';
-}
-function levelState(state, url) {
-  let lvl = state.levels.get(url);
-  if (!lvl) { lvl = { seqOf: new Map(), segs: [], disc: [], next: 1, lastPdt: 0, src: null }; state.levels.set(url, lvl); }
-  return lvl;
-}
+// ad-free backup). The shared splicer (src/shared/hls-splice.js) gives every
+// segment Prism's own running number, skips video already shown, marks each
+// switch, drops ad segments and lists Twitch's early ("prefetch") segments.
+const { splice, levelState, parsePlaylist, hasAds, mapUri } = require('../shared/hls-splice');
 
 function stateFor(login) {
   let s = channels.get(login);
@@ -258,18 +146,15 @@ function stateFor(login) {
 
 // Remember the last ~2 minutes of video segments the player was given, for clips.
 const KEEP_SECONDS = 130;
-function rememberSegments(state, text) {
-  let dur = 0;
-  for (const line of text.split('\n')) {
-    if (line.startsWith('#EXTINF')) dur = parseFloat(line.slice(8)) || 2;
-    else if (line && !line.startsWith('#')) {
-      const uri = line.trim();
-      if (!state.seen.has(uri)) {
-        state.seen.add(uri);
-        state.recent.push({ uri, dur, at: Date.now() });
-      }
-      dur = 0;
-    }
+function rememberSegments(state, text, base) {
+  const abs = (u) => { try { return new URL(u, base).href; } catch { return u; } };
+  for (const sg of parsePlaylist(text, false).segs) {
+    if (sg.ad) continue; // never save an ad into a clip
+    const uri = abs(sg.uri);
+    if (state.seen.has(uri)) continue;
+    state.seen.add(uri);
+    const m = mapUri(sg.map);
+    state.recent.push({ uri, dur: sg.dur, at: Date.now(), map: m ? abs(m) : null });
   }
   let total = state.recent.reduce((a, x) => a + x.dur, 0);
   while (total > KEEP_SECONDS && state.recent.length) {
@@ -308,10 +193,10 @@ ipcMain.handle('twitch:stream-playlist', async (_e, login, url, opts) => {
     const r = await fetchText(url);
     if (r.status !== 200) return { status: r.status };
     const lvl = levelState(state, url);
-    if (!r.text.includes(AD_SIGNIFIER)) {
+    if (!hasAds(r.text)) {
       const adEnded = state.inAd;
       state.inAd = false;
-      rememberSegments(state, r.text);
+      rememberSegments(state, r.text, url);
       // Keep the backups fresh for the next ad break.
       if (BACKUP_PLAYER_TYPES.some((t) => Date.now() - (state.backups.get(t)?.at || 0) > 4 * 60 * 1000)) prewarmBackups(login, state);
       const text = splice(lvl, r.text, 'main', prefetch);
@@ -319,7 +204,7 @@ ipcMain.handle('twitch:stream-playlist', async (_e, login, url, opts) => {
     }
     state.inAd = true;
     const backup = await backupMediaPlaylist(login, state, url);
-    if (backup) { rememberSegments(state, backup.text); return { text: splice(lvl, backup.text, 'backup:' + backup.type, prefetch), ad: 'swapped' }; }
+    if (backup) { rememberSegments(state, backup.text, backup.url); return { text: splice(lvl, backup.text, 'backup:' + backup.type, prefetch), ad: 'swapped' }; }
     // No backup without ads: drop the ad segments (the picture waits).
     const text = splice(lvl, r.text, 'main');
     return { text, ad: 'stripped' };
@@ -344,11 +229,32 @@ ipcMain.handle('twitch:clip', async (_e, login, seconds) => {
   const dir = clipDir();
   fs.mkdirSync(dir, { recursive: true });
   const stamp = new Date().toISOString().replace(/[:T]/g, '-').slice(0, 19);
-  const file = path.join(dir, `${login} ${stamp}.ts`);
+  // Newer Twitch streams are fragmented MP4 (an "init" piece, then the
+  // video); those are saved as .mp4, the older kind as .ts. Either plays in
+  // Windows' Media Player, VLC and most editors.
+  const mp4 = picked.some((sg) => sg.map);
+  if (mp4) {
+    // Only the newest stretch that shares one init piece (a quality change
+    // in the middle would otherwise break the file).
+    const m = picked[picked.length - 1].map;
+    let i = picked.length;
+    while (i > 0 && picked[i - 1].map === m) i--;
+    picked.splice(0, i);
+  }
+  const file = path.join(dir, `${login} ${stamp}.${mp4 ? 'mp4' : 'ts'}`);
   const out = fs.createWriteStream(file);
   let saved = 0;
+  let lastMap = null;
   try {
     for (const seg of picked) {
+      if (mp4 && !seg.map) continue;
+      if (seg.map && seg.map !== lastMap) {
+        if (lastMap) break;
+        const init = await net.fetch(seg.map);
+        if (!init.ok) continue;
+        out.write(Buffer.from(await init.arrayBuffer()));
+        lastMap = seg.map;
+      }
       const res = await net.fetch(seg.uri);
       if (!res.ok) continue; // a segment that's no longer available is skipped
       out.write(Buffer.from(await res.arrayBuffer()));
@@ -390,4 +296,4 @@ ipcMain.handle('clip:choose-folder', async (e) => {
 
 ipcMain.on('twitch:stream-forget', (_e, login) => channels.delete(String(login).toLowerCase()));
 
-module.exports = { stripAds, parseMaster };
+module.exports = { parseMaster };

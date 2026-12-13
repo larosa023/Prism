@@ -572,6 +572,8 @@
     });
     if (!focusKey || !keys.has(focusKey)) focusKey = vis[0] ? keyOf(vis[0]) : null;
     $('#empty').hidden = vis.length > 0;
+    // Nothing playing: no empty chat column or stream-only buttons.
+    document.body.classList.toggle('no-streams', !vis.length);
     $('#stage-count').textContent = vis.length ? `${vis.length} stream${vis.length > 1 ? 's' : ''}` : '';
     renderChatTabs();
     renderSideLive();
@@ -2561,6 +2563,11 @@
     if (k === 'chatFontSize') document.documentElement.style.setProperty('--chat-font', S.chatFontSize + 'px');
     if (k === 'defaultQuality') for (const t of tiles.values()) if (t.player && !t.stream.quality) t.player.setQuality(S.defaultQuality);
     if (k === 'lowLatency') window.PRISM_LOW_LATENCY = S.lowLatency !== false;
+    if (k === 'kickAds') {
+      window.PRISM_KICK_ADS = S.kickAds !== false;
+      Browse.kick?.reload?.();
+      toast(S.kickAds ? 'Kick ads removed.' : 'Kick ad blocking off.');
+    }
     if (k === 'chatStyle') document.body.classList.toggle('tw-chat', S.chatStyle !== 'prism');
     if (k === 'backgroundAudio' || k === 'duckLevel') {
       for (const x of streams) {
@@ -2620,6 +2627,7 @@
     $('#ad-script-box').hidden = S.twitchAdMethod !== 'tas';
     const el = $('#ad-script-status');
     if (st.error && !st.loaded) el.textContent = "Couldn't load the script: " + st.error;
+    else if (st.loaded && st.bundled) el.textContent = `Using Prism's built-in copy${st.version ? ' (script v' + st.version + ')' : ''}` + (st.error ? ` · download failed: ${st.error}` : '');
     else if (st.loaded) el.textContent = `Loaded${st.version ? ' (script v' + st.version + ')' : ''} · updated ${new Date(st.updated).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}` + (st.error ? ` · last update failed: ${st.error}` : '');
     else el.textContent = 'Downloading the script…';
   }
@@ -3829,6 +3837,7 @@
   document.documentElement.style.setProperty('--chat-font', S.chatFontSize + 'px');
   document.body.classList.toggle('tw-chat', S.chatStyle !== 'prism');
   window.PRISM_LOW_LATENCY = S.lowLatency !== false;
+  window.PRISM_KICK_ADS = S.kickAds !== false;
   $('.nav-btn.kick').hidden = !S.showKick;
   $$('#layout-seg button').forEach((b) => b.classList.toggle('on', b.dataset.layout === S.layout));
   applyChatVisible();

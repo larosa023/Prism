@@ -28,41 +28,39 @@
   };
   const LIVE_MAX_BEHIND = 16;
 
-  // Kick: give the player the playlist's real segment length as its "target
-  // duration" (it paces playlist checks by it).
+  // Kick's playlists, before the player sees them. Kick runs on Amazon IVS,
+  // which stitches ads into the stream itself (since 2026): those segments
+  // are dropped (the shared splicer, src/shared/hls-splice.js, also lists
+  // early "prefetch" segments and gives the real segment length as the
+  // "target duration", which paces playlist checks).
   function makeKickLoader(Base, player) {
-    const early = player.earlyUrls || (player.earlyUrls = new Set());
+    const state = player.kickState || (player.kickState = { levels: new Map() });
+    const abs = (u, base) => { try { return new URL(u, base).href; } catch { return u; } };
     return class extends Base {
       load(context, config, callbacks) {
         const onSuccess = callbacks.onSuccess;
         callbacks = { ...callbacks, onSuccess: (response, stats, ctx, net) => {
           if (typeof response.data === 'string' && response.data.includes('#EXTINF')) {
-            // Early ("prefetch") segments, like Twitch's: list them as ordinary
-            // segments, marked so the segment loader waits for them, and keep
-            // the same marked address once they're finished.
-            if (window.PRISM_LOW_LATENCY !== false && !player.noPrefetch) {
-              const lines = response.data.split('\n');
-              let dur = 2;
-              const out = [];
-              for (const raw of lines) {
-                const line = raw.trim();
-                if (line.startsWith('#EXTINF:')) dur = parseFloat(line.slice(8)) || dur;
-                const pf = /^#EXT-X-(?:TWITCH-)?PREFETCH:(.+)$/.exec(line);
-                if (pf) {
-                  const url = new URL(pf[1].trim(), context.url).href;
-                  early.add(url);
-                  // Kick has early segments too: same cushion as Twitch.
-                  if (!player.earlyKick) { player.earlyKick = true; try { player.hls.targetLatency = liveSync('twitch'); } catch {} }
-                  out.push(`#EXTINF:${dur.toFixed(3)},`, url + '#prism-prefetch');
-                } else if (line && !line.startsWith('#') && early.has(new URL(line, context.url).href)) out.push(new URL(line, context.url).href + '#prism-prefetch');
-                else out.push(raw);
-              }
-              if (early.size > 200) for (const u of [...early].slice(0, 100)) early.delete(u);
-              response.data = out.join('\n');
+            const base = context.url;
+            // Full addresses, so the same segment always has the same name.
+            let text = response.data.split('\n').map((raw) => {
+              const line = raw.trim();
+              if (line && !line.startsWith('#')) return abs(line, base);
+              const pf = /^(#EXT-X-(?:TWITCH-)?PREFETCH:)(.+)$/.exec(line);
+              if (pf) return pf[1] + abs(pf[2].trim(), base);
+              return raw.replace(/^(#EXT-X-MAP:.*URI=")([^"]+)/, (_m, a, u) => a + abs(u, base));
+            }).join('\n');
+            const prefetch = window.PRISM_LOW_LATENCY !== false && !player.noPrefetch;
+            if (prefetch && /#EXT-X-(?:TWITCH-)?PREFETCH:/.test(text) && !player.earlyKick) {
+              // Kick has early segments too: same cushion as Twitch.
+              player.earlyKick = true;
+              try { player.hls.targetLatency = liveSync('twitch'); } catch {}
             }
-            const durs = [...response.data.matchAll(/#EXTINF:([\d.]+)/g)].map((m) => parseFloat(m[1]) || 0).slice(-8);
-            const longest = Math.ceil(Math.max(1, ...durs));
-            response.data = response.data.replace(/#EXT-X-TARGETDURATION:\d+/, '#EXT-X-TARGETDURATION:' + longest);
+            const block = window.PRISM_KICK_ADS !== false;
+            const ads = block && PrismSplice.hasAds(text);
+            response.data = PrismSplice.splice(PrismSplice.levelState(state, base), text, 'kick', prefetch, !block);
+            if (ads && !player.kickInAd) { player.kickInAd = true; player.adNotice('stripped'); }
+            else if (!ads && player.kickInAd) { player.kickInAd = false; player.adNotice('ended'); }
           }
           onSuccess(response, stats, ctx, net);
         } };
@@ -234,6 +232,8 @@
         if (r.offline) return this.wentOffline();
         if (!r.url) return this.onFatal(r.error || "couldn't get the Kick stream");
         source = r.url;
+        this.kickState = null; // a fresh start numbers segments afresh
+        this.kickInAd = false;
       }
       if (this.kind === 'vod') source = 'prism-vod://' + this.login;
       const vod = this.kind === 'vod';
@@ -435,7 +435,19 @@
       this.adUntil = Date.now() + 12000;
       this.onStatus(kind === 'swapped' ? 'Ad break: playing an ad-free backup stream' : 'Ad break: ads removed, stream resumes shortly');
       clearTimeout(this.adTimer);
-      this.adTimer = setTimeout(() => this.onStatus(''), 6000);
+      if (kind !== 'stripped') { this.adTimer = setTimeout(() => this.onStatus(''), 6000); return; }
+      // An ad that's cut out leaves the picture waiting once the video already
+      // here runs out: keep saying so until it plays again (20 s at most).
+      const since = Date.now();
+      let waited = false;
+      const check = () => {
+        if (this.destroyed) return;
+        const v = this.video;
+        if (v.readyState < 3) waited = true;
+        if ((waited && v.readyState >= 3 && !v.paused) || Date.now() - since > 20000) return this.onStatus('');
+        this.adTimer = setTimeout(check, 500);
+      };
+      this.adTimer = setTimeout(check, 500);
     }
 
     setQuality(q) { this.quality = q; this.lowSince = 0; this.applyQuality(); }

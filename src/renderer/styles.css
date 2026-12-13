@@ -251,6 +251,7 @@ code { background: var(--bg-3); padding: 1px 5px; border-radius: 4px; }
 .chat-signin a { color: var(--accent-2); }
 .chat-empty { color: var(--muted); padding: 20px; text-align: center; }
 .hide-chat .chat { display: none; }
+.no-streams .chat, .no-streams #drag-hint, .no-streams #toggle-chat, .no-streams #theater-btn, .no-streams .mixer-wrap { display: none; }
 
 /* ---- Browse tabs -------------------------------------------------------- */
 .browse { display: flex; flex-direction: column; }

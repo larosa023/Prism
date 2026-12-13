@@ -177,20 +177,14 @@
           <h3>Ad blocking</h3>
           <label class="row"><span><b>Block ads and trackers</b><small>Uses uBlock Origin's filter lists, built in.</small></span>
             <input type="checkbox" class="switch" data-setting="adblockEnabled"></label>
-          <label class="row"><span><b>Twitch ads</b><small>Twitch puts ads inside the video, so filter lists can't catch them. Pick how Prism handles them.</small></span>
+          <label class="row"><span><b>Twitch ads</b><small>Twitch puts ads inside the video, so filter lists can't catch them. Prism's own player always swaps them out; this picks what runs on the Twitch tab and Twitch's player.</small></span>
             <select data-setting="twitchAdMethod">
               <option value="tas">TwitchAdSolutions script</option>
               <option value="builtin">Prism built-in</option>
               <option value="off">Off</option>
             </select></label>
-          <label class="row"><span><b>YouTube ads</b><small>Removes the ads YouTube sends with each video and hides ad boxes. Anything that still starts plays muted and is skipped right away. If videos ever take long to start, try "Skip only".</small></span>
-            <select data-setting="youtubeAds">
-              <option value="remove">Remove</option>
-              <option value="skip">Skip only</option>
-              <option value="off">Off</option>
-            </select></label>
           <div id="ad-script-box" class="ad-script">
-            <div class="sub">Script address <small>(same as uBlock's <code>userResourcesLocation</code>; works with video-swap-new or vaft)</small></div>
+            <div class="sub">Script address <small>(same as uBlock's <code>userResourcesLocation</code>; works with vaft or video-swap-new)</small></div>
             <input id="ad-script-url" class="text-input" type="text" spellcheck="false">
             <div class="actions">
               <button class="btn btn-accent" id="ad-script-save">Save</button>
@@ -199,6 +193,14 @@
               <span id="ad-script-status" class="muted"></span>
             </div>
           </div>
+          <label class="row"><span><b>Kick ads</b><small>Kick now puts ads inside the video too. Prism cuts them out; the picture pauses briefly while an ad would play.</small></span>
+            <input type="checkbox" class="switch" data-setting="kickAds"></label>
+          <label class="row"><span><b>YouTube ads</b><small>Removes the ads YouTube sends with each video and hides ad boxes. Anything that still starts plays muted and is skipped right away. If videos ever take long to start, try "Skip only".</small></span>
+            <select data-setting="youtubeAds">
+              <option value="remove">Remove</option>
+              <option value="skip">Skip only</option>
+              <option value="off">Off</option>
+            </select></label>
           <div class="sub">Filter lists</div>
           <div id="filter-lists" class="lists"></div>
           <div class="sub">Allowed sites <small>(ad blocking off here; one per line, e.g. <code>example.com</code>)</small></div>
@@ -417,6 +419,7 @@
     </div>
   </div>
 
+  <script src="../shared/hls-splice.js"></script>
   <script src="native-player.js"></script>
   <script src="changelog.js"></script>
   <script src="np-map.js"></script>

@@ -12,8 +12,8 @@ const DEFAULTS = {
   rpSort: 'viewers',
   npAdded: [],              // streamers you added to the NoPixel list
   npRemoved: [],            // streamers you took off it
-  npGroups: [],
-  npBackgroundAreas: true,  // keep reading NoPixel areas in the background (scene chips in multi-view)             // your groups: [{ id, name, members: [login] }]
+  npGroups: [],             // your groups: [{ id, name, members: [login] }]
+  npBackgroundAreas: true,  // keep reading NoPixel areas in the background (scene chips in multi-view)
 
   // Platforms
   showKick: false,          // Kick is hidden until turned on in Settings
@@ -21,7 +21,8 @@ const DEFAULTS = {
   // Ad blocking (uBlock Origin filter lists)
   adblockEnabled: true,
   twitchAdMethod: 'tas',    // 'tas' = TwitchAdSolutions script, 'builtin' = Prism's own, 'off'
-  twitchAdScriptUrl: 'https://raw.githubusercontent.com/pixeltris/TwitchAdSolutions/master/video-swap-new/video-swap-new-ublock-origin.js',
+  kickAds: true,            // drop the ads Kick stitches into its streams
+  twitchAdScriptUrl: 'https://raw.githubusercontent.com/pixeltris/TwitchAdSolutions/master/vaft/vaft-ublock-origin.js',
   filterLists: {
     'ubo-filters': true,
     'ubo-badware': true,
@@ -54,9 +55,9 @@ const DEFAULTS = {
   clipSeconds: 60,          // length of a saved clip
 
   // Performance
-  twitchPlayer: 'native',
+  twitchPlayer: 'native',   // 'native' = Prism's lightweight player, 'embed' = Twitch's own player
   kickPlayer: 'native',     // 'native' = lightweight player for Kick too, 'embed' = Kick's player
-  autoClaimPoints: true,    // claim Twitch channel-point bonuses automatically (when Twitch allows it)   // 'native' = Prism's lightweight player, 'embed' = Twitch's own player
+  autoClaimPoints: true,    // claim Twitch channel-point bonuses automatically (when Twitch allows it)
   unloadInactiveTabs: true, // free RAM from browse tabs you're not looking at
   singleAudio: true,        // only one multi-view stream plays sound at a time
   backgroundAudio: 'mute',  // the others: 'mute' or 'duck' (quiet)

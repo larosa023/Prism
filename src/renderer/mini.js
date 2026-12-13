@@ -6,6 +6,8 @@
   const key = stream.platform + ':' + stream.id;
   const S = await prism.settings.get();
   const info = await prism.info();
+  window.PRISM_LOW_LATENCY = S.lowLatency !== false;
+  window.PRISM_KICK_ADS = S.kickAds !== false;
   $('#name').textContent = stream.label || stream.id;
   document.title = `${stream.label || stream.id} · Prism`;
 
