@@ -118,19 +118,25 @@ function prewarmBackups(login, state) {
 }
 
 // One backup's media playlist at the quality being played, if it has no ads.
+// Like TwitchAdSolutions: if the copy we already had shows the ad too, a new
+// viewing session of the same kind is opened straight away and checked in the
+// same go (a viewer who joins mid-break is often spared that break), instead
+// of sitting out the whole break with the picture waiting.
 async function tryBackup(login, state, type, target) {
-  const b = await backupMaster(login, state, type);
-  const v = b?.variants && closestVariant(b.variants, target);
-  if (!v) return null;
-  const media = await fetchText(v.url);
-  if (media.status !== 200) return null;
-  if (hasAds(media.text)) {
-    // Each new viewing session has its own chance of a pre-roll: drop
-    // this one (if it's had 10 s) so the next try starts a fresh session.
-    if (Date.now() - b.at > 10000) state.backups.delete(type);
-    return null;
+  for (let i = 0; i < 2; i++) {
+    const before = state.backups.get(type);
+    const fresh = !before || !before.variants || Date.now() - (before.at || 0) > 4 * 60 * 1000;
+    const b = await backupMaster(login, state, type);
+    const v = b?.variants && closestVariant(b.variants, target);
+    if (!v) return null;
+    const media = await fetchText(v.url);
+    if (media.status !== 200) { state.backups.delete(type); if (fresh) return null; continue; }
+    if (!hasAds(media.text)) return { type, text: media.text, url: v.url };
+    // This session has the ad: forget it so the next try starts a new one.
+    if (state.backups.get(type) === b) state.backups.delete(type);
+    if (fresh) return null; // a brand-new session already had one: try again next time
   }
-  return { type, text: media.text, url: v.url };
+  return null;
 }
 
 // The ad-free backup to play during an ad break.
@@ -139,7 +145,7 @@ async function tryBackup(login, state, type, target) {
 //  - Otherwise every backup is asked at once and the first ad-free one (in
 //    order of preference) is taken, without waiting on a slow one for more
 //    than a few seconds (the player only has a few seconds of video left).
-const BACKUP_DEADLINE = 3000;
+const BACKUP_DEADLINE = 4000;
 // The answer of a try, or undefined if it hasn't come by the deadline.
 function byDeadline(job, deadline) {
   let timer;
@@ -214,7 +220,7 @@ ipcMain.handle('twitch:stream-master', async (_e, login) => {
     state.lastBackup = null;
     for (const v of parseMaster(m.text)) state.variants.set(v.url, v);
     // Get the ad-free backups ready now, so an ad break doesn't wait on them.
-    setTimeout(() => prewarmBackups(login, state), 3000);
+    prewarmBackups(login, state);
     return { master: m.text };
   } catch (e) {
     return { error: e.message };
