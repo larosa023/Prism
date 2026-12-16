@@ -1,6 +1,14 @@
 // What's new in each version, newest first. Shown in the "What's new" window.
 window.PRISM_CHANGELOG = [
   {
+    version: '0.19.3',
+    date: 'Dec 16, 2026',
+    items: [
+      'Fixed the black screen during Twitch ad breaks ("ads removed, stream resumes shortly" for the whole break). When a streamer runs a break, the ad-free backup streams Prism already had open got the break too, and Prism waited 10 seconds before opening a new one. Now it opens a new one right away, like TwitchAdSolutions, so the picture switches to an ad-free stream instead of waiting.',
+      'Ad-free backups are made ready as soon as a stream opens, and a slow one is given up to 4 seconds.'
+    ]
+  },
+  {
     version: '0.19.2',
     date: 'Dec 16, 2026',
     items: [
