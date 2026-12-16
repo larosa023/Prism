@@ -1,6 +1,15 @@
 // What's new in each version, newest first. Shown in the "What's new" window.
 window.PRISM_CHANGELOG = [
   {
+    version: '0.19.2',
+    date: 'Dec 16, 2026',
+    items: [
+      'Fixed streams freezing during ad breaks in multi-view (a mistake in 0.19.1). While the ad-free backup stream played, every couple of seconds of video was treated as a fresh join, and the player could stall at each one. Now there\'s one smooth switch into the backup and one back out.',
+      'When an ad has to be cut out and the picture waits, Prism no longer mistakes that for a frozen stream and reloads it. The reload often brought a brand-new ad with it. Once the break ends, a stream that doesn\'t pick up by itself is nudged back to live within a couple of seconds.',
+      'During an ad break Prism sticks with one backup stream and never waits more than 3 seconds on a slow one.'
+    ]
+  },
+  {
     version: '0.19.1',
     date: 'Dec 13, 2026',
     items: [
