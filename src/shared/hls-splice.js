@@ -82,6 +82,21 @@
     return { header, segs };
   }
 
+  // An early segment handed out just before the break can turn out to be the
+  // first ad: mark it a "gap" (the player won't load it again) and queue its
+  // number in lvl.flush, so the caller throws away what was downloaded.
+  function markAd(lvl, sg) {
+    const e = lvl.seqOf.has(sg.key) && lvl.segs.find((x) => x.key === sg.key);
+    if (e && !e.gap) { e.gap = true; e.prefetch = false; lvl.flush.push(e.seq); }
+  }
+  // Only that check, for a copy of the stream that isn't being played from
+  // right now (the main copy while its ad-free backup plays). It adds nothing
+  // and marks no gap, so the backup's video carries on without a break.
+  function markAds(lvl, text) {
+    if (!hasAds(text)) return;
+    for (const sg of parsePlaylist(text, false).segs) if (sg.ad) markAd(lvl, sg);
+  }
+
   function splice(lvl, text, src, withPrefetch, keepAds) {
     const ads = !keepAds && hasAds(text);
     const { header, segs } = parsePlaylist(text, withPrefetch && !ads);
@@ -91,14 +106,7 @@
     segs.forEach((sg, i) => { if (lvl.seqOf.has(sg.key)) lastKnown = i; });
     segs.forEach((sg, i) => { if (ads && sg.ad && i > lastKnown && lvl.segs.length) lvl.adGap = true; });
     for (const sg of segs) {
-      if (sg.ad && !keepAds) {
-        // An early segment handed out just before the break turned out to be
-        // the first ad: mark it a "gap" (the player won't load it again) and
-        // tell the caller, which throws away what was already downloaded.
-        const e = lvl.seqOf.has(sg.key) && lvl.segs.find((x) => x.key === sg.key);
-        if (e && !e.gap) { e.gap = true; e.prefetch = false; lvl.flush.push(e.seq); }
-        continue;
-      }
+      if (sg.ad && !keepAds) { markAd(lvl, sg); continue; }
       if (lvl.seqOf.has(sg.key)) {
         // A segment listed early is now finished: take its real details
         // (length and time), but keep the address the player already knows
@@ -153,7 +161,7 @@
   }
   const mapUri = (mapLine) => { const m = /URI="([^"]+)"/.exec(mapLine || ''); return m ? m[1] : null; };
 
-  const api = { PREFETCH_MARK, isAdInf, hasAds, adRanges, parsePlaylist, splice, newLevel, levelState, mapUri };
+  const api = { PREFETCH_MARK, isAdInf, hasAds, adRanges, parsePlaylist, splice, markAds, newLevel, levelState, mapUri };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.PrismSplice = api;
 })(typeof self !== 'undefined' ? self : this);

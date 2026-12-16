@@ -117,29 +117,52 @@ function prewarmBackups(login, state) {
   for (const type of BACKUP_PLAYER_TYPES) backupMaster(login, state, type).catch(() => {});
 }
 
-// Ask every backup at once and take the first ad-free one (in order of
-// preference), instead of trying them one after another.
+// One backup's media playlist at the quality being played, if it has no ads.
+async function tryBackup(login, state, type, target) {
+  const b = await backupMaster(login, state, type);
+  const v = b?.variants && closestVariant(b.variants, target);
+  if (!v) return null;
+  const media = await fetchText(v.url);
+  if (media.status !== 200) return null;
+  if (hasAds(media.text)) {
+    // Each new viewing session has its own chance of a pre-roll: drop
+    // this one (if it's had 10 s) so the next try starts a fresh session.
+    if (Date.now() - b.at > 10000) state.backups.delete(type);
+    return null;
+  }
+  return { type, text: media.text, url: v.url };
+}
+
+// The ad-free backup to play during an ad break.
+//  - The backup already playing in this break is asked first, and kept while
+//    it stays ad-free: every change of copy is another join in the video.
+//  - Otherwise every backup is asked at once and the first ad-free one (in
+//    order of preference) is taken, without waiting on a slow one for more
+//    than a few seconds (the player only has a few seconds of video left).
+const BACKUP_DEADLINE = 3000;
+// The answer of a try, or undefined if it hasn't come by the deadline.
+function byDeadline(job, deadline) {
+  let timer;
+  const late = new Promise((res) => { timer = setTimeout(() => res(undefined), Math.max(0, deadline - Date.now())); });
+  return Promise.race([job, late]).finally(() => clearTimeout(timer));
+}
 async function backupMediaPlaylist(login, state, currentUrl) {
   const target = state.variants.get(currentUrl) || { res: '', bw: 0 };
-  const tries = BACKUP_PLAYER_TYPES.map(async (type) => {
-    const b = await backupMaster(login, state, type);
-    const v = b?.variants && closestVariant(b.variants, target);
-    if (!v) return null;
-    const media = await fetchText(v.url);
-    if (media.status !== 200) return null;
-    if (hasAds(media.text)) {
-      // Each new viewing session has its own chance of a pre-roll: drop
-      // this one (if it's had 10 s) so the next try starts a fresh session.
-      if (Date.now() - b.at > 10000) state.backups.delete(type);
-      return null;
-    }
-    return { type, text: media.text, url: v.url };
-  });
-  for (const t of tries) {
-    const r = await t.catch(() => null);
+  const deadline = Date.now() + BACKUP_DEADLINE;
+  if (state.adBackup) {
+    const r = await byDeadline(tryBackup(login, state, state.adBackup, target).catch(() => null), deadline);
     if (r) return r;
+    if (r === undefined) return null; // slow this time: the caller hands out the last list again
   }
-  return null;
+  const types = BACKUP_PLAYER_TYPES.filter((t) => t !== state.adBackup);
+  const results = new Array(types.length);
+  const tries = types.map((type, i) => tryBackup(login, state, type, target).catch(() => null).then((r) => (results[i] = r)));
+  for (const t of tries) {
+    const out = await byDeadline(t, deadline);
+    if (out) return out;
+    if (out === undefined) break; // out of time: take whatever ad-free one has answered
+  }
+  return results.find((r) => r) || null;
 }
 
 // ---- One smooth stream out of two ------------------------------------------
@@ -147,7 +170,7 @@ async function backupMediaPlaylist(login, state, currentUrl) {
 // ad-free backup). The shared splicer (src/shared/hls-splice.js) gives every
 // segment Prism's own running number, skips video already shown, marks each
 // switch, drops ad segments and lists Twitch's early ("prefetch") segments.
-const { splice, levelState, parsePlaylist, hasAds, mapUri } = require('../shared/hls-splice');
+const { splice, markAds, levelState, parsePlaylist, hasAds, mapUri } = require('../shared/hls-splice');
 
 function stateFor(login) {
   let s = channels.get(login);
@@ -186,6 +209,9 @@ ipcMain.handle('twitch:stream-master', async (_e, login) => {
     state.variants.clear();
     state.backups.clear();
     state.levels.clear();
+    state.inAd = false;
+    state.adBackup = null;
+    state.lastBackup = null;
     for (const v of parseMaster(m.text)) state.variants.set(v.url, v);
     // Get the ad-free backups ready now, so an ad break doesn't wait on them.
     setTimeout(() => prewarmBackups(login, state), 3000);
@@ -207,6 +233,8 @@ ipcMain.handle('twitch:stream-playlist', async (_e, login, url, opts) => {
     if (!hasAds(r.text)) {
       const adEnded = state.inAd;
       state.inAd = false;
+      state.adBackup = null;
+      state.lastBackup = null;
       rememberSegments(state, r.text, url);
       // Keep the backups fresh for the next ad break.
       if (BACKUP_PLAYER_TYPES.some((t) => Date.now() - (state.backups.get(t)?.at || 0) > 4 * 60 * 1000)) prewarmBackups(login, state);
@@ -216,12 +244,24 @@ ipcMain.handle('twitch:stream-playlist', async (_e, login, url, opts) => {
     }
     state.inAd = true;
     const backup = await backupMediaPlaylist(login, state, url);
+    // An early segment from the main copy may have been the first ad. Only
+    // that is checked here: the main copy's own video must not be mixed in
+    // while the backup plays (each switch between copies is a join where the
+    // player can stall, and doing it every few seconds froze the picture).
+    markAds(lvl, r.text);
     if (backup) {
+      state.adBackup = backup.type;
+      state.lastBackup = { text: backup.text, type: backup.type, at: Date.now() };
       rememberSegments(state, backup.text, backup.url);
-      // (an early segment from the main copy may have been the first ad)
-      splice(lvl, r.text, 'main', false);
       const flush = lvl.flush.splice(0);
       return { text: splice(lvl, backup.text, 'backup:' + backup.type, prefetch), ad: 'swapped', flush };
+    }
+    // The backup in use didn't answer this time: hand the player the same
+    // list again (it simply asks again) rather than switching copies.
+    const last = state.lastBackup;
+    if (last && Date.now() - last.at < 8000) {
+      const flush = lvl.flush.splice(0);
+      return { text: splice(lvl, last.text, 'backup:' + last.type, false), ad: 'swapped', flush };
     }
     // No backup without ads: drop the ad segments (the picture waits). If
     // nothing but ads has come yet (a pre-roll), the player is told to wait

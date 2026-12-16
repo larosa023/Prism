@@ -73,6 +73,7 @@
               const out = PrismSplice.splice(PrismSplice.levelState(state, base), text, 'kick', prefetch, !block);
               if (ads && !player.kickInAd) { player.kickInAd = true; player.adNotice('stripped'); }
               else if (!ads && player.kickInAd) { player.kickInAd = false; player.adNotice('ended'); }
+              if (ads) player.adHold = Date.now(); // still cutting ads out: the picture is meant to wait
               if (out === null) {
                 if (Date.now() - waitStart > 180000) return callbacks.onError({ code: 0, text: 'still only ads after 3 minutes' }, context, net, stats);
                 this.timer = setTimeout(() => {
@@ -85,7 +86,7 @@
               }
               response.data = out;
               const lvl = PrismSplice.levelState(state, base);
-              if (lvl.flush.length) player.dropAd(lvl.flush.splice(0));
+              if (lvl.flush.length) player.dropAd(lvl.flush.splice(0), context.level);
             }
             callbacks.onSuccess(response, stats, ctx, net);
           } });
@@ -190,7 +191,7 @@
           if (!r.text) return callbacks.onError({ code: r.status || 0, text: r.error || 'failed' }, context, null, stats);
           if (r.ad) onAd(r.ad);
           else if (r.adEnded) onAd('ended');
-          if (r.flush?.length) player?.dropAd(r.flush);
+          if (r.flush?.length) player?.dropAd(r.flush, context.level);
           stats.loaded = stats.total = r.text.length;
           callbacks.onSuccess({ url: context.url, data: r.text }, stats, context, null);
         };
@@ -401,6 +402,13 @@
     // Every 2 seconds: is the picture still moving? If a stream has been stuck
     // for 6 s it's nudged to the live edge, at 12 s the decoder is reset, and
     // at 20 s the stream is reloaded.
+    //
+    // Not while an ad break is being cut out (the picture is meant to wait
+    // then, like TwitchAdSolutions' own buffering fix stands down while it
+    // strips ads). Reloading there started a fresh viewing session, which
+    // Twitch often opens with a new ad, so the stream could freeze again and
+    // again. Right after such a break, a stream that doesn't pick up by itself
+    // is nudged to live after 2 s instead of 6.
     watch() {
       clearInterval(this.watchTimer);
       this.stuckSince = 0;
@@ -420,8 +428,10 @@
       this.lastPos = pos;
       this.lastFrames = frames;
       if (moving) { this.stuckSince = 0; this.nudged = 0; return; }
+      if (this.holdingForAd()) { this.stuckSince = 0; this.nudged = 0; return; }
       if (!this.stuckSince) { this.stuckSince = Date.now(); return; }
       const stuck = Date.now() - this.stuckSince;
+      const justAfterAd = this.holdEnded && Date.now() - this.holdEnded < 20000;
       if (stuck >= 20000) {
         this.onStatus('Stream froze, reloading…');
         this.stuckSince = 0;
@@ -431,7 +441,7 @@
         this.nudged = 2;
         try { this.hls.recoverMediaError(); } catch {}
         v.play().catch(() => {});
-      } else if (stuck >= 6000 && this.nudged < 1) {
+      } else if (stuck >= (justAfterAd ? 2000 : 6000) && this.nudged < 1) {
         this.nudged = 1;
         if (this.isLive()) this.goLive(); else v.currentTime += 0.2;
         try { this.hls.startLoad(-1); } catch {}
@@ -468,7 +478,24 @@
       try { hls.targetLatency = liveSync(this.kind); } catch {}
     }
 
+    // An ad break whose ads are being cut out (no ad-free copy to play): the
+    // picture waits until the stream comes back. Kept fresh by every playlist
+    // that still has the ad; 3 minutes at most, like the wait for a pre-roll.
+    holdingForAd() {
+      if (!this.adHold) return false;
+      if (Date.now() - this.adHold < 15000 && Date.now() - (this.adHoldSince || 0) < 180000) return true;
+      this.adHold = 0;
+      return false;
+    }
+
     adNotice(kind) {
+      if (kind === 'stripped') {
+        if (!this.adHold) this.adHoldSince = Date.now();
+        this.adHold = Date.now();
+      } else {
+        if (this.adHold) this.holdEnded = Date.now();
+        this.adHold = 0;
+      }
       if (kind === 'ended') {
         // The ad break is over. The stream carries on from the backup without
         // a reload (Prism joins the two smoothly); if the picture stays at the
@@ -500,14 +527,17 @@
     // already fetched them early: throw away what's buffered from there on,
     // so the ad never plays. The playlist marks them as gaps, so they aren't
     // fetched again; the player steps over the hole.
-    dropAd(seqs) {
+    // Numbers are per quality (each has its own list), so only the quality the
+    // list came from is searched: another quality's piece with the same
+    // number is other video, and flushing from there could throw away
+    // everything ahead and stall the picture.
+    dropAd(seqs, level) {
       setTimeout(() => {
         const hls = this.hls;
         if (!hls || this.destroyed) return;
+        const lv = hls.levels?.[level ?? hls.loadLevel];
         let start = Infinity;
-        for (const lv of hls.levels || []) {
-          for (const f of lv.details?.fragments || []) if (seqs.includes(f.sn)) start = Math.min(start, f.start);
-        }
+        for (const f of lv?.details?.fragments || []) if (seqs.includes(f.sn)) start = Math.min(start, f.start);
         if (!isFinite(start)) return;
         const now = this.video.currentTime;
         const from = Math.max(start, now + 0.05);
