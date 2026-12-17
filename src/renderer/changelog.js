@@ -1,6 +1,15 @@
 // What's new in each version, newest first. Shown in the "What's new" window.
 window.PRISM_CHANGELOG = [
   {
+    version: '0.20.1',
+    date: 'Dec 17, 2026',
+    items: [
+      'Live YouTube streams in multi-view now play in Prism\'s lightweight player, like Twitch and Kick, instead of a YouTube page with its own browser process per tile. You get the same volume, quality and rewind controls as Twitch tiles, and your YouTube sign-in still counts (members-only streams too).',
+      'Past videos and premieres still use YouTube\'s player, and a live stream that won\'t play in the lightweight player switches to YouTube\'s player by itself. Settings → Performance → YouTube player switches back for all streams; a single stream\'s ⋯ menu does it for one.',
+      'Muted YouTube tiles that use YouTube\'s player now pause while you\'re on another tab, and pick up again (at live) when you come back.'
+    ]
+  },
+  {
     version: '0.20.0',
     date: 'Dec 17, 2026',
     items: [
