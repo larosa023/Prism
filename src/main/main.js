@@ -13,6 +13,7 @@ const twitchPoints = require('./twitch-points');
 const twitchInteract = require('./twitch-interact');
 const extras = require('./extras');
 const npLocations = require('./np-locations');
+const youtubeLive = require('./youtube-live');
 const hooks = require('./request-hooks');
 
 // ---------------------------------------------------------------------------
@@ -440,6 +441,7 @@ app.whenReady().then(async () => {
   twitchPoints.init({ send });
   twitchInteract.init();
   twitchVods.init();
+  youtubeLive.init();
   twitchLive.init({
     send,
     focus: () => { if (win) { if (win.isMinimized()) win.restore(); win.show(); win.focus(); } }

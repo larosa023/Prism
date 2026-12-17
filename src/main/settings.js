@@ -57,6 +57,7 @@ const DEFAULTS = {
   // Performance
   twitchPlayer: 'native',   // 'native' = Prism's lightweight player, 'embed' = Twitch's own player
   kickPlayer: 'native',     // 'native' = lightweight player for Kick too, 'embed' = Kick's player
+  youtubePlayer: 'native',  // 'native' = lightweight player for live YouTube streams, 'embed' = YouTube's player
   autoClaimPoints: true,    // claim Twitch channel-point bonuses automatically (when Twitch allows it)
   unloadInactiveTabs: true, // free RAM from browse tabs you're not looking at
   singleAudio: true,        // only one multi-view stream plays sound at a time

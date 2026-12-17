@@ -27,6 +27,9 @@
     return low ? (window.PRISM_TWITCH_SYNC || 4) : 9;
   };
   const LIVE_MAX_BEHIND = 16;
+  // YouTube's live segments are longer (often 5 s) and vary by stream, so
+  // YouTube keeps hls.js's own distance (3 segments behind) and no fixed cap.
+  const maxBehind = (kind) => (kind === 'youtube' ? undefined : LIVE_MAX_BEHIND);
 
   // Kick's playlists, before the player sees them. Kick runs on Amazon IVS,
   // which stitches ads into the stream itself (since 2026): those segments
@@ -239,7 +242,10 @@
   }
 
   // Plays Twitch (kind 'twitch', playlists through Prism's backend for tokens
-  // and ad handling) or Kick (kind 'kick', direct playback URL).
+  // and ad handling), Kick (kind 'kick', direct playback URL) or a live
+  // YouTube stream (kind 'youtube', the HLS address from its watch page).
+  // onFatal(why, { quiet }) hands the stream to the site's own player; quiet
+  // means nothing went wrong (a YouTube video that isn't live right now).
   class NativeTwitchPlayer {
     constructor(login, { onStatus, onFatal, onLevels, onLive, kind = 'twitch', rewindSeconds = 60, startAt = 0 } = {}) {
       this.startAt = startAt;
@@ -282,8 +288,27 @@
         this.kickState = null; // a fresh start numbers segments afresh
         this.kickInAd = false;
       }
+      if (this.kind === 'youtube') {
+        const r = await prism.youtubeLive(this.login).catch((e) => ({ error: String(e) }));
+        if (this.destroyed || this.suspended) return;
+        // Not live (a past video, a premiere, a stream that just ended):
+        // YouTube's own player shows those.
+        if (r.notLive) return this.onFatal(r.why || 'not live', { quiet: true });
+        if (!r.url) {
+          // Couldn't read YouTube just now: try again a couple of times, then
+          // let YouTube's player have it.
+          this.ytFails = (this.ytFails || 0) + 1;
+          if (this.ytFails >= 3 || !this.everPlayed) return this.onFatal(r.error || "couldn't read YouTube");
+          this.onStatus('Reconnecting…');
+          this.retryTimer = setTimeout(() => this.start(), 5000 * this.ytFails);
+          return;
+        }
+        this.ytFails = 0;
+        source = r.url;
+      }
       if (this.kind === 'vod') source = 'prism-vod://' + this.login;
       const vod = this.kind === 'vod';
+      const yt = this.kind === 'youtube';
       const hls = new Hls({
         // Twitch, low latency: play each piece of video while it's still
         // arriving (like twitch.tv), not only once it's fully downloaded.
@@ -295,16 +320,17 @@
         enableWorker: true,
         // Low latency: lets the player speed up a touch to stay near live.
         lowLatencyMode: (this.kind === 'twitch' || this.kind === 'kick') && window.PRISM_LOW_LATENCY !== false,
-        // Keep only a few seconds of video in memory per stream.
-        maxBufferLength: vod ? 20 : 8,
-        maxMaxBufferLength: vod ? 30 : 16,
+        // Keep only a few seconds of video in memory per stream (YouTube's
+        // segments are longer, so a little more there).
+        maxBufferLength: vod ? 20 : yt ? 12 : 8,
+        maxMaxBufferLength: vod ? 30 : yt ? 20 : 16,
         maxBufferSize: 16 * 1000 * 1000,
         // Video kept behind the playhead, so you can rewind (0 = no rewind).
         backBufferLength: vod ? 10 : this.rewindSeconds,
         // How far behind live to play, in seconds. (Not in "segments": Twitch
         // says its segments are up to 6 s long though they're 2 s, which used
         // to put Prism ~18 s behind and only catch up at ~48 s.)
-        ...(vod ? {} : { liveSyncDuration: liveSync(this.kind), liveMaxLatencyDuration: LIVE_MAX_BEHIND }),
+        ...(vod || yt ? {} : { liveSyncDuration: liveSync(this.kind), liveMaxLatencyDuration: LIVE_MAX_BEHIND }),
         // Drifted behind (after a stall): play a little faster to catch up,
         // or jump ahead if it's more than LIVE_MAX_BEHIND.
         maxLiveSyncPlaybackRate: 1.1,
@@ -329,7 +355,7 @@
         this.applyQuality();
         this.video.play().catch(() => {});
       });
-      hls.on(Hls.Events.FRAG_BUFFERED, () => { if (this.fatalCount) this.fatalCount = 0; });
+      hls.on(Hls.Events.FRAG_BUFFERED, () => { this.everPlayed = true; if (this.fatalCount) this.fatalCount = 0; });
       // The stream ended (the playlist stopped being live): check whether
       // they're offline now.
       hls.on(Hls.Events.LEVEL_LOADED, (_e, data) => {
@@ -344,6 +370,10 @@
         if (!data.fatal) return;
         this.fatalCount++;
         if (data.type === Hls.ErrorTypes.MEDIA_ERROR && this.fatalCount <= 2) { hls.recoverMediaError(); return; }
+        // A YouTube stream that never got going in this player (YouTube
+        // turned the video requests away, say): YouTube's own player instead
+        // of reconnecting forever.
+        if (yt && !this.everPlayed && this.fatalCount >= 2) return this.onFatal(data.details || data.type);
         // Network trouble: keep reconnecting (a stream ending looks like this
         // too; the reconnect finds out they went offline). Only odd media
         // problems hand the stream to the site's own player.
@@ -359,7 +389,7 @@
       this.watch();
     }
 
-    isLive() { return this.kind === 'twitch' || this.kind === 'kick'; }
+    isLive() { return this.kind === 'twitch' || this.kind === 'kick' || this.kind === 'youtube'; }
 
     // A clip is a plain video file.
     async startClip() {
@@ -473,7 +503,7 @@
       const hls = this.hls;
       if (!hls || !this.isLive() || this.rewound) return;
       const lc = hls.latencyController;
-      if (!lc || !lc.stallCount) return;
+      if (!lc || !lc.stallCount || this.kind === 'youtube') return;
       if (Date.now() - (this.lastStall || 0) < 45000) return;
       try { hls.targetLatency = liveSync(this.kind); } catch {}
     }
@@ -602,7 +632,7 @@
     }
     goLive() {
       if (!this.hls || !this.isLive()) return;
-      this.hls.config.liveMaxLatencyDuration = LIVE_MAX_BEHIND;
+      this.hls.config.liveMaxLatencyDuration = maxBehind(this.kind);
       this.rewound = false;
       this.driftSince = 0;
       const edge = this.hls.liveSyncPosition;

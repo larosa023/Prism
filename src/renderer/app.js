@@ -215,7 +215,7 @@
 
   function playerUrl(s) {
     if (s.platform === 'twitch') return `https://player.twitch.tv/?channel=${encodeURIComponent(s.id)}&parent=twitch.tv&autoplay=true&muted=false`;
-    if (s.platform === 'youtube') return `https://www.youtube.com/embed/${encodeURIComponent(s.id)}?autoplay=1&playsinline=1&rel=0`;
+    if (s.platform === 'youtube') return `https://www.youtube.com/embed/${encodeURIComponent(s.id)}?autoplay=1&playsinline=1&rel=0&iv_load_policy=3`;
     if (s.platform === 'kick') return `https://player.kick.com/${encodeURIComponent(s.id)}?autoplay=true&muted=false`;
     if (s.platform === 'vod') return s.id.startsWith('clip-')
       ? `https://clips.twitch.tv/embed?clip=${encodeURIComponent(s.id.slice(5))}&parent=twitch.tv&autoplay=true`
@@ -240,7 +240,8 @@
   }
 
   const useNative = (s) => !s.forceEmbed && s.player !== 'embed' && window.NativeTwitchPlayer && (window.Hls ? window.Hls.isSupported() : !!window.MediaSource) &&
-    ((s.platform === 'twitch' && S.twitchPlayer !== 'embed') || (s.platform === 'kick' && S.kickPlayer !== 'embed') || s.platform === 'vod');
+    ((s.platform === 'twitch' && S.twitchPlayer !== 'embed') || (s.platform === 'kick' && S.kickPlayer !== 'embed') ||
+     (s.platform === 'youtube' && S.youtubePlayer !== 'embed') || s.platform === 'vod');
   // Streams shown in the grid (popped-out ones play in their own window).
   const stageStreams = () => visibleStreams().filter((s) => !s.popped);
 
@@ -380,9 +381,11 @@
           const q = s.quality || S.defaultQuality || 'source';
           quality.value = opts.some(([v]) => v === q) ? q : 'source';
         },
-        onFatal: (why) => {
-          // Fall back to Twitch's own player for this stream.
-          toast(`Switched ${s.label || s.id} to ${PLAT_NAMES[s.platform]}'s player (${why}).`);
+        onFatal: (why, { quiet } = {}) => {
+          // Fall back to the site's own player for this stream. Quiet: a
+          // YouTube video that isn't live right now, which YouTube's player
+          // shows (a past video, a premiere, a stream that just ended).
+          if (!quiet) toast(`Switched ${s.label || s.id} to ${PLAT_NAMES[s.platform]}'s player (${why}).`);
           s.forceEmbed = true;
           t.destroy();
           tiles.delete(key);
@@ -438,7 +441,27 @@
       };
       t.reload = () => wv.reload();
       t.destroy = () => t.el.remove();
-      wv.addEventListener('dom-ready', () => { t.ready = true; applyMute(t); });
+      if (s.platform === 'youtube') {
+        // While multi-view is in the background, a muted YouTube video pauses
+        // (like the lightweight player's streams); back in multi-view it
+        // plays again, at live for a live stream.
+        t.suspend = () => {
+          if (t.suspended || !t.ready) return;
+          t.suspended = true;
+          wv.executeJavaScript(`document.querySelectorAll('video').forEach((v) => v.pause())`).catch(() => {});
+        };
+        t.resume = () => {
+          if (!t.suspended) return;
+          t.suspended = false;
+          wv.executeJavaScript(`(() => {
+            const p = document.getElementById('movie_player');
+            try { if (p && p.getVideoData && p.getVideoData().isLive && p.seekToLiveHead) p.seekToLiveHead(); } catch {}
+            try { if (p && p.playVideo) return p.playVideo(); } catch {}
+            document.querySelectorAll('video').forEach((v) => v.play().catch(() => {}));
+          })()`).catch(() => {});
+        };
+      }
+      wv.addEventListener('dom-ready', () => { t.ready = true; t.suspended = false; applyMute(t); });
       wv.addEventListener('media-started-playing', () => { if (t.wantVol != null) t.setVol(t.wantVol); });
     }
 
@@ -504,13 +527,16 @@
   let bgTimer = null;
   function backgroundMultiview(away) {
     clearInterval(bgTimer);
-    if (!away) { for (const t of tiles.values()) t.player?.resume(); return; }
+    if (!away) { for (const t of tiles.values()) { t.player?.resume(); t.resume?.(); } return; }
     // Checked every few seconds, so streams that start while you're away
     // (at launch, say) are caught too.
     let first = Date.now();
     bgTimer = setInterval(() => {
       if (Date.now() - first < 8000) return;
-      for (const t of tiles.values()) if (t.player && t.stream.muted) t.player.suspend();
+      for (const t of tiles.values()) {
+        if (!t.stream.muted) continue;
+        if (t.player) t.player.suspend(); else t.suspend?.();
+      }
     }, 4000);
   }
 
@@ -525,6 +551,7 @@
     t.mutedTag.textContent = st.muted ? 'Muted' : 'Quiet';
     t.setAudio(!!st.muted);
     if (!st.muted && t.player?.suspended) t.player.resume();
+    if (!st.muted && t.suspended) t.resume?.();
     t.setVol?.((st.volume ?? 1) * (ducked ? duckLevel() : 1));
     // Full rewind buffer only for the stream you're listening to (or the
     // priority one); the rest keep 15 seconds, which saves a lot of memory.
@@ -1043,11 +1070,11 @@
     const item = (label, sub, fn) => tileMenu.append(h('button', { class: 'tm-item', onclick: () => { tileMenu.hidden = true; fn(); } },
       h('span', { text: label }), sub ? h('small', { text: sub }) : null));
     item('Pop out', 'Always-on-top mini player  ·  P', () => popOut(key));
-    if (s.platform === 'twitch' || s.platform === 'kick') {
+    if (s.platform === 'twitch' || s.platform === 'kick' || s.platform === 'youtube') {
       const site = PLAT_NAMES[s.platform];
-      const globalEmbed = (s.platform === 'twitch' ? S.twitchPlayer : S.kickPlayer) === 'embed';
+      const globalEmbed = { twitch: S.twitchPlayer, kick: S.kickPlayer, youtube: S.youtubePlayer }[s.platform] === 'embed';
       if (!globalEmbed) {
-        if (s.player === 'embed' || s.forceEmbed) item('Use the lightweight player', 'Less memory', () => setStreamPlayer(key, 'native'));
+        if (s.player === 'embed' || s.forceEmbed) item('Use the lightweight player', s.platform === 'youtube' ? 'Less memory (live streams)' : 'Less memory', () => setStreamPlayer(key, 'native'));
         else item(`Use ${site}'s player`, s.platform === 'twitch' ? 'Earns channel points and watch time' : 'The official player', () => setStreamPlayer(key, 'embed'));
       }
     }
@@ -2702,8 +2729,8 @@
       for (const [key, t] of tiles) if (t.player) { t.destroy(); tiles.delete(key); }
       renderStage();
     }
-    if (k === 'twitchPlayer' || k === 'kickPlayer') {
-      const plat = k === 'twitchPlayer' ? 'twitch' : 'kick';
+    if (k === 'twitchPlayer' || k === 'kickPlayer' || k === 'youtubePlayer') {
+      const plat = { twitchPlayer: 'twitch', kickPlayer: 'kick', youtubePlayer: 'youtube' }[k];
       for (const [key, t] of tiles) if (t.stream.platform === plat) { delete t.stream.forceEmbed; t.destroy(); tiles.delete(key); }
       renderStage();
     }

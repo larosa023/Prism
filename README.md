@@ -21,6 +21,7 @@ A lightweight, ad-light stream client for Windows. Twitch comes first, with YouT
 - **Pop-out mini player**: pop any stream into a small always-on-top window (⋯ menu or `P`); drag it anywhere, close it to put it back.
 - **Channel points**: your balance next to the chat box, with bonus auto-claim when Twitch allows it. Twitch only counts points and watch time in its own player, so switch a stream to "Twitch's player" from its ⋯ menu to earn them.
 - **Lightweight Kick player**: Kick streams use the same light player as Twitch (when Kick is on).
+- **Lightweight YouTube live player**: live YouTube streams in multi-view play in the same light player too, instead of a YouTube page and browser process per tile (signed-in, so members-only streams still work). Past videos and premieres use YouTube's player, and a live stream that won't play in the light player falls back to it by itself. Muted YouTube tiles pause while you're on another tab. *Settings → Performance → YouTube player* switches back to YouTube's player.
 - **Hotkeys**: `1`–`9` sound for that stream, `M` mute, `F` focus, `G` grid/focus, `C` chat, `R` reload, `P` pop out.
 - **Chat extras**: recent messages when a chat opens, click a name to see everything they said, Tab completion for emotes and @names, an emote picker, and a chime when you're @mentioned.
 - **Built-in ad blocking**: uBlock Origin's filter lists (Ads, Badware, Privacy, Quick fixes, Unbreak) plus EasyList and EasyPrivacy. You can turn lists on or off, allow specific sites, and add your own rules in uBO syntax.
