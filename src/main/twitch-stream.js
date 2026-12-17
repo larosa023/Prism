@@ -17,7 +17,8 @@ const MAIN_PLAYER_TYPE = 'popout';
 // every kind.
 const BACKUP_PLAYER_TYPES = ['site', 'popout', 'embed', 'picture-by-picture', 'autoplay'];
 
-const deviceId = crypto.randomBytes(16).toString('hex');
+const newDeviceId = () => crypto.randomBytes(16).toString('hex');
+const deviceId = newDeviceId();
 const channels = new Map(); // login -> { variants: Map(url -> {res, bw}), backups: Map(type -> {master, at}), inAd }
 
 const twitchSession = () => session.fromPartition('persist:twitch');
@@ -27,8 +28,8 @@ async function authToken() {
   return c ? c.value : null;
 }
 
-async function accessToken(login, playerType, withAuth = true) {
-  const headers = { 'Client-Id': CLIENT_ID, 'X-Device-Id': deviceId, 'Content-Type': 'text/plain' };
+async function accessToken(login, playerType, withAuth = true, device = deviceId) {
+  const headers = { 'Client-Id': CLIENT_ID, 'X-Device-Id': device, 'Content-Type': 'text/plain' };
   const auth = withAuth ? await authToken() : null;
   if (auth) headers.Authorization = 'OAuth ' + auth; // signed in: subs and Turbo stay ad-free
   const body = {
@@ -39,7 +40,7 @@ async function accessToken(login, playerType, withAuth = true) {
   const res = await net.fetch('https://gql.twitch.tv/gql', { method: 'POST', headers, body: JSON.stringify(body), signal: AbortSignal.timeout(10000) });
   const json = await res.json().catch(() => null);
   const tok = json?.data?.streamPlaybackAccessToken;
-  if (!tok && auth) return accessToken(login, playerType, false); // sign-in rejected: try without it
+  if (!tok && auth) return accessToken(login, playerType, false, device); // sign-in rejected: try without it
   if (!tok) throw new Error('Twitch did not return a stream token');
   return tok;
 }
@@ -102,7 +103,14 @@ async function backupMaster(login, state, type) {
   if (b?.pending) return b.pending;
   const pending = (async () => {
     try {
-      const tok = await accessToken(login, type, false);
+      // Each backup is its own signed-out viewer with its own device id.
+      // With several streams open, every backup asked for under one id could
+      // run into Twitch's limit on passes per viewer: those tiles then found
+      // no backup and had to wait out the break. A refused pass is asked for
+      // once more under a new id.
+      let tok;
+      try { tok = await accessToken(login, type, false, newDeviceId()); }
+      catch { await new Promise((r) => setTimeout(r, 250)); tok = await accessToken(login, type, false, newDeviceId()); }
       const m = await fetchText(usherUrl(login, tok));
       if (m.status !== 200) return null;
       const fresh = { variants: parseMaster(m.text), at: Date.now() };
@@ -155,20 +163,31 @@ function byDeadline(job, deadline) {
 async function backupMediaPlaylist(login, state, currentUrl) {
   const target = state.variants.get(currentUrl) || { res: '', bw: 0 };
   const deadline = Date.now() + BACKUP_DEADLINE;
+  // The backup already in use gets a head start of 1.5 s. If it's slow or
+  // has caught the ad too, the others are asked as well (it can still win
+  // if it answers in time). Before, a slow one ended the search for that
+  // poll, and a tile could be left with no backup at all.
+  let sticky = null;
   if (state.adBackup) {
-    const r = await byDeadline(tryBackup(login, state, state.adBackup, target).catch(() => null), deadline);
+    sticky = tryBackup(login, state, state.adBackup, target).catch(() => null);
+    const r = await byDeadline(sticky, Math.min(deadline, Date.now() + 1500));
     if (r) return r;
-    if (r === undefined) return null; // slow this time: the caller hands out the last list again
   }
   const types = BACKUP_PLAYER_TYPES.filter((t) => t !== state.adBackup);
-  const results = new Array(types.length);
-  const tries = types.map((type, i) => tryBackup(login, state, type, target).catch(() => null).then((r) => (results[i] = r)));
-  for (const t of tries) {
-    const out = await byDeadline(t, deadline);
-    if (out) return out;
-    if (out === undefined) break; // out of time: take whatever ad-free one has answered
-  }
-  return results.find((r) => r) || null;
+  const results = new Array(types.length), done = new Array(types.length).fill(false);
+  let stickyResult = null;
+  await byDeadline(new Promise((resolve) => {
+    // Settled once the backup in use, or the most preferred one that has
+    // answered with nothing better still pending, is ad-free (or all are in).
+    const check = () => {
+      if (stickyResult) return resolve();
+      for (let i = 0; i < types.length; i++) { if (!done[i]) return; if (results[i]) return resolve(); }
+      if (!sticky || sticky.settled) resolve();
+    };
+    if (sticky) sticky.then((r) => { stickyResult = r; sticky.settled = true; check(); });
+    types.forEach((type, i) => tryBackup(login, state, type, target).catch(() => null).then((r) => { results[i] = r; done[i] = true; check(); }));
+  }), deadline);
+  return stickyResult || results.find((r) => r) || null;
 }
 
 // ---- One smooth stream out of two ------------------------------------------
@@ -265,7 +284,7 @@ ipcMain.handle('twitch:stream-playlist', async (_e, login, url, opts) => {
     // The backup in use didn't answer this time: hand the player the same
     // list again (it simply asks again) rather than switching copies.
     const last = state.lastBackup;
-    if (last && Date.now() - last.at < 8000) {
+    if (last && Date.now() - last.at < 12000) {
       const flush = lvl.flush.splice(0);
       return { text: splice(lvl, last.text, 'backup:' + last.type, false), ad: 'swapped', flush };
     }
