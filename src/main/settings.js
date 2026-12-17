@@ -69,6 +69,7 @@ const DEFAULTS = {
   npTrails: false,          // NoPixel map: show everyone's last hour
   npTogetherAlerts: true,   // NoPixel: tell me when people I follow are in the same area
   chatPauseOnHover: true,   // hold chat still while the mouse is over it
+  chatMerged: false,        // multi-view: an "All" chat with every Twitch chat in one list, each line tagged by channel
   chatTimestamps: false,
   chatHideBots: true,       // Nightbot, StreamElements and other bots
   chatFirstTime: true,      // mark someone's first message in a chat

@@ -1077,3 +1077,20 @@ body.tw-chat {
 
 .row-btns { display: flex; gap: 6px; flex: none; }
 #clip-where { word-break: break-all; }
+
+/* ---- Merged chat (every Twitch chat in one list) ----------------------- */
+.msg > .ch-tag {
+  display: inline-block; max-width: 7.5em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom;
+  margin-right: 5px; padding: 0 5px; border-radius: 4px; font-size: .78em; font-weight: 700; line-height: 1.7;
+  color: var(--c); background: color-mix(in srgb, var(--c) 18%, transparent); cursor: pointer;
+}
+.msg > .ch-tag:hover { background: color-mix(in srgb, var(--c) 30%, transparent); }
+:root[data-theme="light"] .msg > .ch-tag { color: color-mix(in srgb, var(--c) 62%, #000); }
+.chat-tab.all .tl { font-weight: 700; }
+.chat-to {
+  flex: none; max-width: 38%; height: 34px; padding: 0 6px; border-radius: 8px; border: 1px solid var(--line);
+  background: var(--bg-3); color: var(--c, var(--text)); font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; outline: none;
+}
+.chat-to option { color: var(--text); background: var(--bg-2); }
+.tw-chat .chat-to { height: 40px; border: 2px solid transparent; border-radius: 6px; background: var(--tw-input); }
+.chat-manage .merge-row { border-bottom: 1px solid var(--line); border-radius: 6px 6px 0 0; margin-bottom: 4px; }

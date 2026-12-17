@@ -93,6 +93,7 @@
           <div id="chat-paused" class="chat-paused" hidden>Chat paused</div>
           <form id="chat-form" class="chat-form" autocomplete="off" hidden>
             <div class="chat-input-row">
+              <select id="chat-to" class="chat-to" title="Channel your message goes to" hidden></select>
               <input id="chat-input" type="text" maxlength="500" spellcheck="true" placeholder="Send a message">
               <button type="button" class="icon-btn emote-btn" id="emote-btn" title="Emotes">☺</button>
             </div>
@@ -276,6 +277,8 @@
             </select></label>
           <label class="row"><span><b>Mod buttons on chat messages</b><small>In channels you moderate: delete, 10-minute time out and ban, right on each message (like Twitch). Longer time outs are on the name card.</small></span>
             <input type="checkbox" class="switch" data-setting="chatModIcons"></label>
+          <label class="row"><span><b>Merged chat in multi-view</b><small>Adds an "All" chat tab with every Twitch chat in one list, each message tagged with its channel. Messages you send go to the channel picked next to the chat box (click a tag to pick that channel). Kick and YouTube chats keep their own tabs.</small></span>
+            <input type="checkbox" class="switch" data-setting="chatMerged"></label>
           <label class="row"><span><b>Pause chat while the mouse is over it</b><small>New messages wait so you can read and click names; they appear when you move the mouse away.</small></span>
             <input type="checkbox" class="switch" data-setting="chatPauseOnHover"></label>
           <label class="row"><span><b>Show the time on each message</b></span>

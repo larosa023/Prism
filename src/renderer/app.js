@@ -205,6 +205,8 @@
   if (S.startMuted) for (const x of streams) { x.muted = true; x.ducked = false; }
   let focusKey = streams[0] ? keyOf(streams[0]) : null;
   let chatKey = null;
+  const MERGED = 'merged:all'; // chatKey of the merged chat (every Twitch chat in one list)
+  let sendTo = null;           // channel a message typed in merged chat goes to
 
   const visibleStreams = () => streams.filter((s) => s.platform !== 'kick' || S.showKick);
   // Past broadcasts and clips have no live chat.
@@ -589,7 +591,7 @@
     const gap = 6;
     stage.classList.toggle('focus', S.layout === 'focus' && n > 1);
     for (const t of tiles.values()) {
-      t.el.classList.toggle('chat-target', keyOf(t.stream) === chatKey && n > 1);
+      t.el.classList.toggle('chat-target', keyOf(t.stream) === (chatKey === MERGED ? 'twitch:' + mergedTarget() : chatKey) && n > 1);
       t.el.classList.remove('main');
       t.el.style.width = t.el.style.height = t.el.style.gridRow = t.el.style.gridColumn = '';
     }
@@ -660,7 +662,8 @@
     persistStreams();
     if (s.platform === 'twitch') joinChat(s.id);
     renderStage();
-    setChat(key);
+    // With merged chat on, a new Twitch stream joins the All tab instead.
+    setChat(s.platform === 'twitch' && canMerge() ? MERGED : key);
     if (s.platform !== 'youtube') refreshStreamInfo();
     if (s.platform === 'twitch') setTimeout(() => prism.points.check().catch(() => {}), 5000);
     markLive();
@@ -962,7 +965,10 @@
     focusKey = key;
     soloSound(key);
     if (S.layout !== 'focus') setLayout('focus'); else layout();
-    if (!s.chatOff) setChat(key);
+    if (!s.chatOff) {
+      // In merged chat, stay there and send to the priority stream instead.
+      if (chatKey === MERGED && s.platform === 'twitch') setSendTo(s.id.toLowerCase()); else setChat(key);
+    }
     paintPriority();
     toast(`${s.label || s.id} is now the priority stream.`);
   }
@@ -1429,6 +1435,8 @@
     },
     onClear: (ch, { user }) => {
       if (user) markUserLog(ch, user, () => true);
+      const mp = panes.get(MERGED);
+      if (user && mp) $$(`.msg[data-ch="${CSS.escape(ch)}"][data-user="${CSS.escape(user)}"]`, mp.el).forEach((m) => m.classList.add('deleted'));
       const p = panes.get('twitch:' + ch);
       if (!p) return;
       if (user) $$(`.msg[data-user="${CSS.escape(user)}"]`, p.el).forEach((m) => m.classList.add('deleted'));
@@ -1436,8 +1444,7 @@
     },
     onDelete: (ch, id) => {
       markMessageLog(ch, id);
-      const p = panes.get('twitch:' + ch);
-      if (p && id) $(`.msg[data-id="${CSS.escape(id)}"]`, p.el)?.classList.add('deleted');
+      for (const p of [panes.get('twitch:' + ch), panes.get(MERGED)]) if (p && id) $(`.msg[data-id="${CSS.escape(id)}"]`, p.el)?.classList.add('deleted');
     }
   });
 
@@ -1676,7 +1683,59 @@
     const p = key.startsWith('twitch:') ? twitchPane(key.slice(7)) : panes.get(key);
     if (!p) return;
     p.queue.push(build);
+    // Merged chat gets the same line, tagged with its channel. Only the chat
+    // you're looking at is drawn, so this costs almost nothing extra.
+    const m = key.startsWith('twitch:') && panes.get(MERGED);
+    if (m) { const ch = key.slice(7); m.queue.push(() => tagLine(ch, build())); }
     if (!flushScheduled) { flushScheduled = true; requestAnimationFrame(flush); }
+  }
+
+  // ---- Merged chat: every Twitch chat in multi-view in one list --------------
+  const TAG_COLORS = ['#a970ff', '#2fb5ff', '#00c48c', '#ffb31a', '#ff6b81', '#4dd4d4', '#ff8c42', '#b3e05c', '#e879f9', '#7c9cff'];
+  // Twitch chats that would go in the merged list (open, chat on).
+  const mergedChannels = () => chatStreams().filter((s) => s.platform === 'twitch').map((s) => s.id.toLowerCase());
+  const canMerge = () => !!S.chatMerged && mergedChannels().length >= 2;
+  function tagColor(ch) {
+    const i = streams.filter((s) => s.platform === 'twitch').findIndex((s) => s.id.toLowerCase() === ch);
+    if (i >= 0) return TAG_COLORS[i % TAG_COLORS.length];
+    let h = 0;
+    for (const c of ch) h = (h * 31 + c.charCodeAt(0)) | 0;
+    return TAG_COLORS[Math.abs(h) % TAG_COLORS.length];
+  }
+  function tagLine(ch, el) {
+    el.dataset.ch = ch;
+    const s = streams.find((x) => x.platform === 'twitch' && x.id.toLowerCase() === ch);
+    const tag = h('span', { class: 'ch-tag', text: s?.label || ch, title: `#${ch} · click to send your messages here` });
+    tag.style.setProperty('--c', tagColor(ch));
+    const ref = el.querySelector(':scope > .reply-ref');
+    ref ? ref.after(tag) : el.prepend(tag);
+    return el;
+  }
+  function mergedPane() {
+    let p = panes.get(MERGED);
+    if (p) return p;
+    const el = h('div', { class: 'chat-pane merged' }, h('div', { class: 'chat-empty', text: 'All Twitch chats in one list. New messages show up here.' }));
+    p = { el, kind: 'twitch', merged: true, stick: true, queue: [], ready: true };
+    followBottom(p, MERGED);
+    chatBody.append(el);
+    panes.set(MERGED, p);
+    return p;
+  }
+  // Where a message typed in merged chat goes.
+  function mergedTarget() {
+    const list = mergedChannels();
+    if (sendTo && list.includes(sendTo)) return sendTo;
+    for (const k of [prioKey, focusKey]) {
+      const s = k && streams.find((x) => keyOf(x) === k);
+      if (s?.platform === 'twitch' && list.includes(s.id.toLowerCase())) return s.id.toLowerCase();
+    }
+    return list[0] || null;
+  }
+  function setSendTo(ch) {
+    sendTo = ch;
+    updateChatInput();
+    paintPoints();
+    layout();
   }
   function flush() {
     flushScheduled = false;
@@ -1730,9 +1789,10 @@
         parent.scrollIntoView({ block: 'center', behavior: 'smooth' });
         parent.classList.add('flash');
         setTimeout(() => parent.classList.remove('flash'), 1400);
-      } else if (pane?.dataset.ch) {
+      } else {
+        const ch = ref.closest('.msg')?.dataset.ch || pane?.dataset.ch;
         const who = ref.dataset.login;
-        if (who) openUserCard(pane.dataset.ch, who);
+        if (ch && who) openUserCard(ch, who);
       }
       e.stopPropagation();
       return;
@@ -1741,7 +1801,15 @@
     if (name) {
       const msg = name.closest('.msg');
       const pane = name.closest('.chat-pane');
-      if (msg?.dataset.user && pane?.dataset.ch) { e.stopPropagation(); openUserCard(pane.dataset.ch, msg.dataset.user); }
+      const ch = msg?.dataset.ch || pane?.dataset.ch;
+      if (msg?.dataset.user && ch) { e.stopPropagation(); openUserCard(ch, msg.dataset.user); }
+      return;
+    }
+    // Merged chat: a channel tag picks where your messages go.
+    const tag = e.target.closest('.msg > .ch-tag');
+    if (tag) {
+      const ch = tag.parentElement.dataset.ch;
+      if (ch) { setSendTo(ch); $('#chat-input').focus(); }
       return;
     }
     const a = e.target.closest('a[data-url]');
@@ -1925,6 +1993,7 @@
       h('div', { class: 'uc-actions' },
         h('button', { class: 'btn', text: '@ Mention', hidden: !chat.signedIn, onclick: () => {
           const input = $('#chat-input');
+          if (chatKey === MERGED) setSendTo(ch);
           input.value = (input.value ? input.value.replace(/\s*$/, ' ') : '') + '@' + name + ' ';
           closeUserCard();
           input.focus();
@@ -2001,6 +2070,7 @@
   }
 
   function currentTwitchChannel() {
+    if (chatKey === MERGED) return mergedTarget();
     const s = chatStreams().find((x) => keyOf(x) === chatKey);
     return s?.platform === 'twitch' ? s.id : null;
   }
@@ -2123,22 +2193,24 @@
   }
 
   function setChat(key) {
-    const s = visibleStreams().find((x) => keyOf(x) === key);
-    if (!s) return;
-    if (s.chatOff) { setChatOff(key, false); return; }
+    const merged = key === MERGED;
+    if (merged && !canMerge()) return;
+    const s = merged ? null : visibleStreams().find((x) => keyOf(x) === key);
+    if (!merged && !s) return;
+    if (s?.chatOff) { setChatOff(key, false); return; }
     if (!S.chatVisible) { S.chatVisible = true; applyChatVisible(); save({ chatVisible: true }); }
     chatKey = key;
     if (userCard) closeUserCard();
     for (const [k, p] of panes) {
       if (p.kind === 'web' && k !== key) dropChatPane(k);
     }
-    const p = s.platform === 'twitch' ? twitchPane(s.id) : webPane(key, s);
+    const p = merged ? mergedPane() : s.platform === 'twitch' ? twitchPane(s.id) : webPane(key, s);
     for (const x of panes.values()) x.el.classList.toggle('on', x === p);
     if (p.queue?.length && !flushScheduled) { flushScheduled = true; requestAnimationFrame(flush); } // draw what waited while hidden
     if (p.kind === 'twitch') paintPaused(p); else $('#chat-paused').hidden = true;
     if (p.kind === 'twitch' && p.stick) p.el.scrollTop = p.el.scrollHeight;
     $('#chat-more').hidden = true;
-    ChatTop.show(s.platform === 'twitch' ? s.id.toLowerCase() : null);
+    ChatTop.show(s?.platform === 'twitch' ? s.id.toLowerCase() : null);
     renderChatTabs();
     updateChatInput();
     paintPoints();
@@ -2330,7 +2402,16 @@
       if (vis.length) tabs.append(h('button', { class: 'chat-tab more', text: 'All chats are off · turn some on', onclick: toggleChatManage }));
       return;
     }
-    if (!chatKey || !on.some((s) => keyOf(s) === chatKey)) { setChat(keyOf(on[0])); return; }
+    // Merged chat: an "All" tab first, while two or more Twitch chats are on.
+    const merge = canMerge();
+    if (!merge && panes.has(MERGED)) { dropChatPane(MERGED); if (chatKey === MERGED) chatKey = null; }
+    if (!chatKey || (chatKey === MERGED ? !merge : !on.some((s) => keyOf(s) === chatKey))) { setChat(merge ? MERGED : keyOf(on[0])); return; }
+    if (merge) {
+      const n = mergedChannels().length;
+      tabs.append(h('button', { class: 'chat-tab all' + (chatKey === MERGED ? ' on' : ''), 'data-key': MERGED, title: `All ${n} Twitch chats in one list`, onclick: () => setChat(MERGED) },
+        h('span', { class: 'tl', text: 'All' }),
+        h('span', { class: 'x', text: '✕', title: 'Turn merged chat off', onclick: (e) => { e.stopPropagation(); setMerged(false); } })));
+    }
     for (const s of on) {
       const k = keyOf(s);
       tabs.append(h('button', { class: 'chat-tab' + (k === chatKey ? ' on' : '') + (tiles.get(k)?.offline ? ' is-offline' : ''), 'data-key': k, title: `${s.label || s.id} · ${PLAT_NAMES[s.platform]}`, onclick: () => setChat(k) },
@@ -2358,6 +2439,9 @@
   function renderChatManage() {
     const box = $('#chat-manage');
     box.textContent = '';
+    box.append(h('label', { class: 'merge-row', title: 'Every Twitch chat in one list, in an "All" tab' },
+      h('input', { type: 'checkbox', checked: !!S.chatMerged, onchange: (e) => setMerged(e.target.checked) }),
+      'Merged chat (All tab)'));
     box.append(h('div', { class: 'h', text: 'Chats shown' }));
     for (const s of visibleStreams()) {
       const k = keyOf(s);
@@ -2379,17 +2463,53 @@
   });
 
   function updateChatInput() {
-    const s = chatStreams().find((x) => keyOf(x) === chatKey);
-    const isTwitch = s?.platform === 'twitch';
-    $('#chat-form').hidden = !(isTwitch && chat.signedIn);
-    $('#chat-signin').hidden = !(isTwitch && !chat.signedIn);
-    if (isTwitch) $('#chat-input').placeholder = `Send a message to #${s.id}` + (selfLogin ? ` as ${selfLogin}` : '');
+    const merged = chatKey === MERGED;
+    const s = merged ? null : chatStreams().find((x) => keyOf(x) === chatKey);
+    const ch = merged ? mergedTarget() : s?.platform === 'twitch' ? s.id : null;
+    $('#chat-form').hidden = !(ch && chat.signedIn);
+    $('#chat-signin').hidden = !(ch && !chat.signedIn);
+    if (ch) $('#chat-input').placeholder = `Send a message to #${ch}` + (selfLogin ? ` as ${selfLogin}` : '');
+    // Merged chat: pick which channel your message goes to.
+    const to = $('#chat-to');
+    to.hidden = !(merged && ch);
+    if (!to.hidden) {
+      const list = mergedChannels();
+      if (to.dataset.list !== list.join(',')) {
+        to.textContent = '';
+        for (const c of list) {
+          const x = streams.find((y) => y.platform === 'twitch' && y.id.toLowerCase() === c);
+          to.append(h('option', { value: c, text: x?.label || c }));
+        }
+        to.dataset.list = list.join(',');
+      }
+      to.value = ch;
+      to.style.setProperty('--c', tagColor(ch));
+    }
+  }
+  $('#chat-to').addEventListener('change', (e) => { setSendTo(e.target.value); $('#chat-input').focus(); });
+
+  // Merged chat on or off (Settings → Chat, or the chat's ⋯ menu).
+  async function setMerged(on) {
+    await save({ chatMerged: !!on });
+    applyMerged();
+    const box = $('[data-setting="chatMerged"]');
+    if (box) box.checked = !!S.chatMerged;
+  }
+  function applyMerged() {
+    if (S.chatMerged && canMerge()) setChat(MERGED);
+    else {
+      if (S.chatMerged) toast('Merged chat shows up once two or more Twitch chats are open.');
+      renderChatTabs();
+      updateChatInput();
+    }
+    if (!$('#chat-manage').hidden) renderChatManage();
   }
 
   $('#chat-form').addEventListener('submit', (e) => {
     e.preventDefault();
     const input = $('#chat-input');
-    const s = visibleStreams().find((x) => keyOf(x) === chatKey);
+    const s = chatKey === MERGED ? streams.find((x) => x.platform === 'twitch' && x.id.toLowerCase() === mergedTarget())
+      : visibleStreams().find((x) => keyOf(x) === chatKey);
     if (!s || s.platform !== 'twitch') return;
     const text = input.value;
     if (chat.send(s.id, text)) {
@@ -2398,7 +2518,7 @@
       logUserMessage(s.id, mine);
       const at = Date.now();
       queue('twitch:' + s.id, () => decorate(PrismChat.renderMessage(mine, msgOpts(s.id)), mine, at));
-      const p = panes.get('twitch:' + s.id);
+      const p = panes.get(chatKey === MERGED ? MERGED : 'twitch:' + s.id);
       if (p) p.stick = true;
       input.value = '';
     }
@@ -2569,6 +2689,7 @@
       toast(S.kickAds ? 'Kick ads removed.' : 'Kick ad blocking off.');
     }
     if (k === 'chatStyle') document.body.classList.toggle('tw-chat', S.chatStyle !== 'prism');
+    if (k === 'chatMerged') applyMerged();
     if (k === 'backgroundAudio' || k === 'duckLevel') {
       for (const x of streams) {
         if (S.backgroundAudio === 'duck' && x.muted && streams.some((y) => !y.muted && !y.ducked)) { x.muted = false; x.ducked = true; }
