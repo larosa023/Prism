@@ -1,18 +1,50 @@
 name: Release
 
-# Push a version tag (for example v0.1.0) to build the Windows installer and
-# publish it as a GitHub Release. Installed copies of Prism pick it up
-# automatically through the built-in updater.
+# Builds the Windows installer and publishes it as a GitHub Release.
+# Installed copies of Prism pick it up through the built-in updater.
+#
+# A release starts by itself when a push to main raises the version in
+# package.json past every published release: bump the version, add the
+# changelog entry, push main. Pushes that don't raise it build nothing.
+# Pushing a version tag (v1.2.3) or pressing Run workflow still works too.
 on:
   push:
+    branches: [main]
     tags: ['v*']
   workflow_dispatch:
 
 permissions:
   contents: write
 
+# One release at a time, and never cancel one halfway.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 jobs:
+  # On a push to main, check whether package.json holds a new version.
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.decide.outputs.build }}
+    steps:
+      - uses: actions/checkout@v4
+        if: github.ref_type == 'branch' && github.event_name == 'push'
+      - id: decide
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ "${{ github.event_name }}" = push ] && [ "${{ github.ref_type }}" = branch ]; then
+            node scripts/should-release.js
+          else
+            echo "Started by a tag or by hand, building."
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          fi
+
   windows:
+    needs: check
+    if: needs.check.outputs.build == 'true'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -24,10 +56,11 @@ jobs:
 
       - run: npm ci
 
-      # When started by hand, tag the commit with the version from package.json
-      # so the release has a tag to attach to.
+      # When started by hand or by a push to main, tag the commit with the
+      # version from package.json so the release has a tag to attach to.
+      # (A tag pushed here doesn't start this workflow a second time.)
       - name: Tag this version
-        if: github.event_name == 'workflow_dispatch'
+        if: github.ref_type != 'tag'
         shell: bash
         run: |
           v="v$(node -p "require('./package.json').version")"
