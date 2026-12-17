@@ -1,6 +1,15 @@
 // What's new in each version, newest first. Shown in the "What's new" window.
 window.PRISM_CHANGELOG = [
   {
+    version: '0.20.0',
+    date: 'Dec 17, 2026',
+    items: [
+      'New: merged chat for multi-view. Turn it on in Settings → Chat, or from the ⋯ at the end of the chat tabs. With two or more Twitch chats open, an "All" tab shows every one of them in one list, and each message has a small colored tag with its channel\'s name.',
+      'In the All tab, the picker next to the chat box says which channel your message goes to. Clicking a channel\'s tag, mentioning someone from their name card, or making a stream the priority one also picks it. The tile it goes to is outlined.',
+      'Kick and YouTube chats keep their own tabs. Merged chat is off unless you turn it on, and the ✕ on the All tab turns it off again.'
+    ]
+  },
+  {
     version: '0.19.3',
     date: 'Dec 16, 2026',
     items: [
