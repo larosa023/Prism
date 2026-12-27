@@ -1,6 +1,16 @@
 // What's new in each version, newest first. Shown in the "What's new" window.
 window.PRISM_CHANGELOG = [
   {
+    version: '0.20.2',
+    date: 'Dec 27, 2026',
+    items: [
+      'Ad breaks: a backup stream that answers slowly no longer leaves a tile frozen on "ads removed" for the rest of the break. Prism asks the other backups too, and each backup asks Twitch as its own viewer, so 4 streams in a break at once all stay on a backup.',
+      'Less memory in multi-view: streams you aren\'t listening to play the smallest quality that still fills their tile, so they look the same (Settings → Performance → Muted streams fit their tile). Sound now runs inside Prism instead of its own process. In a 4-stream test, Prism went from about 1,060 MB to 830 MB.',
+      'Faster start: Prism asks Twitch for your multi-view streams while its window is still opening, and tiles start closer together. In the same test, all 4 streams were playing in about 1 second instead of 1.7. Chat badges show sooner too.',
+      'Animations from the animation hub: tiles glide when the layout changes, a new stream slides in, the stream count swells, a LIVE chip pops when you catch up, a shield comes in with ad notes, a REC frame shows while a clip saves, and chat and the mixer slide open. Switch them off in Settings → Performance → Animations.'
+    ]
+  },
+  {
     version: '0.20.1',
     date: 'Dec 17, 2026',
     items: [
