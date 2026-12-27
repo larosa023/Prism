@@ -17,6 +17,7 @@
   const info = await prism.info();
   let S = await prism.settings.get();
   if ((S.streams || []).length) window.NativeTwitchPlayer?.preload();
+  window.PRISM_MOTION = S.animations !== false;
   const PLAT_NAMES = { twitch: 'Twitch', youtube: 'YouTube', tiktok: 'TikTok', kick: 'Kick', vod: 'Twitch' };
 
   let toastTimer;
@@ -26,7 +27,9 @@
     if (action) {
       t.append(h('button', { class: 'toast-act', text: action.label, onclick: () => { t.hidden = true; action.run(); } }));
     }
+    const was = t.hidden;
     t.hidden = false;
+    if (was) Motion.drawer(t, 'bottom');
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => (t.hidden = true), ms || (action ? 6000 : 2600));
   }
@@ -367,7 +370,12 @@
         kind: s.platform === 'vod' ? (isClip ? 'clip' : 'vod') : s.platform,
         startAt: vodId && !isClip ? Number((S.vodPositions || {})[vodId]) || 0 : 0,
         rewindSeconds: Number(S.rewindSeconds) || 0,
-        onStatus: (msg) => { statusEl.textContent = msg; statusEl.hidden = !msg; },
+        onStatus: (msg) => {
+          if (msg === statusEl.dataset.msg) return;
+          statusEl.dataset.msg = msg || '';
+          statusEl.textContent = msg; statusEl.hidden = !msg;
+          if (/^Ad break/.test(msg || '')) Motion.shield(statusEl);
+        },
         onLive: (live) => setTileOffline(t, !live),
         onLevels: (levels) => {
           const opts = [['auto', 'Auto (fit tile)'], ['source', 'Source']];
@@ -414,7 +422,7 @@
           } }));
       }
       if (s.platform === 'twitch') extra.append(h('button', { class: 'tile-btn', title: `Save the last ${S.clipSeconds || 60}s as a clip · K`, text: '✂', onclick: () => saveClip(s) }));
-      t.behindEl = h('button', { class: 'tile-behind', hidden: true, title: 'Jump back to live · L', onclick: () => { player.goLive(); paintBehind(t); } });
+      t.behindEl = h('button', { class: 'tile-behind', hidden: true, title: 'Jump back to live · L', onclick: () => { player.goLive(); paintBehind(t); Motion.live(t.el); } });
       player.setQuality(s.quality || S.defaultQuality || 'source');
       player.setVolume(s.volume ?? 1);
       media = player.video;
@@ -479,7 +487,8 @@
       }, onclick: () => {
         if (S.layout === 'focus' && focusKey === key) { document.fullscreenElement ? document.exitFullscreen() : t.el.requestFullscreen().catch(() => {}); return; }
         focusKey = key;
-        if (S.layout !== 'focus') setLayout('focus'); else layout();
+        if (S.layout !== 'focus') setLayout('focus');
+    else { const before = Motion.snap([...tiles.values()].map((x) => x.el)); layout(); Motion.flip(before, [...tiles.values()].map((x) => x.el)); }
       } }),
       h('button', { class: 'tile-btn', title: 'Show this chat', text: 'Chat', onclick: () => setChat(key) }),
       h('button', { class: 'tile-btn', title: 'Reload', text: '⟳', onclick: () => t.reload() }),
@@ -591,8 +600,10 @@
     persistStreams();
   }
 
+  let staged = false;
   function renderStage() {
     try { Raids.syncSoon(); } catch {} // (not set up yet during startup)
+    const before = staged ? Motion.snap([...tiles.values()].map((x) => x.el)) : null;
     const vis = stageStreams();
     const keys = new Set(vis.map(keyOf));
     for (const [k, t] of tiles) if (!keys.has(k)) { t.destroy(); tiles.delete(k); }
@@ -606,10 +617,14 @@
     $('#empty').hidden = vis.length > 0;
     // Nothing playing: no empty chat column or stream-only buttons.
     document.body.classList.toggle('no-streams', !vis.length);
-    $('#stage-count').textContent = vis.length ? `${vis.length} stream${vis.length > 1 ? 's' : ''}` : '';
+    const count = vis.length ? `${vis.length} stream${vis.length > 1 ? 's' : ''}` : '';
+    if (staged && count && count !== $('#stage-count').textContent) requestAnimationFrame(() => Motion.bump($('#stage-count')));
+    $('#stage-count').textContent = count;
     renderChatTabs();
     renderSideLive();
     layout();
+    Motion.flip(before, [...tiles.values()].map((x) => x.el), { enterNew: true });
+    staged = true;
   }
 
   function layout() {
@@ -670,7 +685,9 @@
     setTimeout(() => paintPriority?.(), 0);
     $$('#layout-seg button').forEach((b) => b.classList.toggle('on', b.dataset.layout === mode));
     save({ layout: mode });
+    const before = Motion.snap([...tiles.values()].map((x) => x.el));
     layout();
+    Motion.flip(before, [...tiles.values()].map((x) => x.el));
   }
   $$('#layout-seg button').forEach((b) => b.addEventListener('click', () => setLayout(b.dataset.layout)));
 
@@ -743,7 +760,7 @@
 
   // ---- Volume mixer ------------------------------------------------------------
   const mixer = $('#mixer-panel');
-  $('#mixer-btn').addEventListener('click', (e) => { e.stopPropagation(); mixer.hidden = !mixer.hidden; if (!mixer.hidden) renderMixer(); });
+  $('#mixer-btn').addEventListener('click', (e) => { e.stopPropagation(); mixer.hidden = !mixer.hidden; if (!mixer.hidden) { renderMixer(); Motion.drawer(mixer); } });
   // (A click on a control that was just redrawn isn't a click outside.)
   document.addEventListener('click', (e) => { if (!mixer.hidden && e.target.isConnected && !e.target.closest('.mixer-wrap')) mixer.hidden = true; });
   function renderMixer() {
@@ -940,7 +957,9 @@
 
   async function saveClip(s) {
     toast(`Saving the last ${S.clipSeconds || 60}s of ${s.label || s.id}…`);
+    const stopRec = Motion.rec(tiles.get(keyOf(s))?.el);
     const r = await prism.twitchStream.clip(s.id, S.clipSeconds || 60).catch((e) => ({ error: String(e) }));
+    stopRec();
     if (r.error) return toast(r.error);
     toast(`Saved a ${r.seconds}s clip of ${s.label || s.id}.`, { label: 'Show in folder', run: () => prism.twitchStream.showClip(r.file) });
   }
@@ -1218,7 +1237,7 @@
       paintBehind(t);
     } else if (k === 'l') {
       const t = targetTile();
-      if (t?.player) { t.player.goLive(); paintBehind(t); }
+      if (t?.player) { t.player.goLive(); paintBehind(t); Motion.live(t.el); }
     } else if (k === 'k') {
       const t = targetTile();
       if (t?.stream.platform === 'twitch' && t.player) saveClip(t.stream);
@@ -1425,9 +1444,14 @@
     save({ chatVisible: S.chatVisible });
   });
   function applyChatVisible() {
+    const before = Motion.snap([...tiles.values()].map((x) => x.el));
     document.body.classList.toggle('hide-chat', !S.chatVisible);
     $('#toggle-chat').textContent = S.chatVisible ? 'Hide chat' : 'Show chat';
-    requestAnimationFrame(layout);
+    requestAnimationFrame(() => {
+      layout();
+      Motion.flip(before, [...tiles.values()].map((x) => x.el));
+      if (S.chatVisible) Motion.drawer($('#chat'), 'right');
+    });
   }
 
   // =========================================================================
@@ -1780,6 +1804,7 @@
       const items = p.queue.splice(0, p.queue.length).slice(-max);
       const frag = document.createDocumentFragment();
       for (const b of items) frag.append(b());
+      if (p.stick && key === chatKey) Motion.lines([...frag.childNodes]);
       p.el.querySelector('.chat-empty')?.remove();
       p.el.append(frag);
       if (p.stick) {
@@ -2713,6 +2738,7 @@
     if (k === 'chatFontSize') document.documentElement.style.setProperty('--chat-font', S.chatFontSize + 'px');
     if (k === 'defaultQuality') for (const t of tiles.values()) if (t.player && !t.stream.quality) t.player.setQuality(S.defaultQuality);
     if (k === 'quietFit') for (const t of tiles.values()) applyMute(t);
+    if (k === 'animations') window.PRISM_MOTION = S.animations !== false;
     if (k === 'lowLatency') window.PRISM_LOW_LATENCY = S.lowLatency !== false;
     if (k === 'kickAds') {
       window.PRISM_KICK_ADS = S.kickAds !== false;
