@@ -223,11 +223,29 @@ function rememberSegments(state, text, base) {
   }
 }
 
+// The streams in multi-view are asked for as soon as Prism starts, while its
+// window is still opening, so they don't wait on Twitch once the player asks.
+const early = new Map(); // login -> { job, at }
+function fetchMaster(login) {
+  return accessToken(login, MAIN_PLAYER_TYPE).then((tok) => fetchText(usherUrl(login, tok)));
+}
+function warm(logins) {
+  for (const l of logins) {
+    const login = String(l).toLowerCase();
+    if (!/^\w{2,25}$/.test(login) || early.has(login)) continue;
+    const job = fetchMaster(login);
+    job.catch(() => {});
+    early.set(login, { job, at: Date.now() });
+  }
+}
+
 ipcMain.handle('twitch:stream-master', async (_e, login) => {
   login = String(login).toLowerCase();
   try {
-    const tok = await accessToken(login, MAIN_PLAYER_TYPE);
-    const m = await fetchText(usherUrl(login, tok));
+    // A playlist asked for at start-up is used once, if it's under 15 s old.
+    const e = early.get(login);
+    early.delete(login);
+    const m = e && Date.now() - e.at < 15000 ? await e.job.catch(() => fetchMaster(login)) : await fetchMaster(login);
     if (m.status === 404 || m.status === 403) return { offline: true };
     if (m.status !== 200) return { error: 'HTTP ' + m.status };
     const state = stateFor(login);
@@ -238,8 +256,9 @@ ipcMain.handle('twitch:stream-master', async (_e, login) => {
     state.adBackup = null;
     state.lastBackup = null;
     for (const v of parseMaster(m.text)) state.variants.set(v.url, v);
-    // Get the ad-free backups ready now, so an ad break doesn't wait on them.
-    prewarmBackups(login, state);
+    // Get the ad-free backups ready, so an ad break doesn't wait on them (a
+    // few seconds in, so they don't hold up the streams that are starting).
+    setTimeout(() => { if (channels.get(login) === state) prewarmBackups(login, state); }, 4000);
     return { master: m.text };
   } catch (e) {
     return { error: e.message };
@@ -382,4 +401,4 @@ ipcMain.handle('clip:choose-folder', async (e) => {
 
 ipcMain.on('twitch:stream-forget', (_e, login) => channels.delete(String(login).toLowerCase()));
 
-module.exports = { parseMaster };
+module.exports = { parseMaster, warm };

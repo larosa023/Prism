@@ -16,6 +16,7 @@
 
   const info = await prism.info();
   let S = await prism.settings.get();
+  if ((S.streams || []).length) window.NativeTwitchPlayer?.preload();
   const PLAT_NAMES = { twitch: 'Twitch', youtube: 'YouTube', tiktok: 'TikTok', kick: 'Kick', vod: 'Twitch' };
 
   let toastTimer;
@@ -234,7 +235,7 @@
       const p = startQueue.shift();
       if (!p) { starting = false; return; }
       if (!p.destroyed) p.start();
-      setTimeout(next, 350);
+      setTimeout(next, 120);
     };
     requestAnimationFrame(next);
   }
@@ -561,6 +562,8 @@
       let prio = null;
       try { prio = prioKey; } catch {} // not set up yet during start-up
       t.player.setBackBuffer(hasSound || keyOf(st) === prio ? full : Math.min(full, 15));
+      // Muted streams play the quality that fits their tile (Settings → Performance).
+      t.player.setQuiet(S.quietFit !== false && !hasSound && keyOf(st) !== prio);
     }
     if (!opts.fromSlider && typeof renderMixer === 'function' && !$('#mixer-panel').hidden) renderMixer();
     syncSliders(t);
@@ -2709,6 +2712,7 @@
     if (k === 'evenVolume') for (const t of tiles.values()) t.player?.setEven(!!S.evenVolume);
     if (k === 'chatFontSize') document.documentElement.style.setProperty('--chat-font', S.chatFontSize + 'px');
     if (k === 'defaultQuality') for (const t of tiles.values()) if (t.player && !t.stream.quality) t.player.setQuality(S.defaultQuality);
+    if (k === 'quietFit') for (const t of tiles.values()) applyMute(t);
     if (k === 'lowLatency') window.PRISM_LOW_LATENCY = S.lowLatency !== false;
     if (k === 'kickAds') {
       window.PRISM_KICK_ADS = S.kickAds !== false;

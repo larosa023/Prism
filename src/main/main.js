@@ -6,7 +6,7 @@ const settings = require('./settings');
 const adblock = require('./adblock');
 const updater = require('./updater');
 const twitchAds = require('./twitch-ads');
-require('./twitch-stream');
+const twitchStream = require('./twitch-stream');
 const twitchLive = require('./twitch-live');
 const twitchVods = require('./twitch-vods');
 const twitchPoints = require('./twitch-points');
@@ -42,7 +42,7 @@ const CHROME_UA = app.userAgentFallback
 app.userAgentFallback = CHROME_UA;
 
 // Lighter on memory: no spare renderer, no cached copies of pages you left.
-app.commandLine.appendSwitch('disable-features', 'SpareRendererForSitePerProcess,CalculateNativeWinOcclusion,BackForwardCache');
+app.commandLine.appendSwitch('disable-features', 'SpareRendererForSitePerProcess,CalculateNativeWinOcclusion,BackForwardCache,AudioServiceOutOfProcess');
 app.commandLine.appendSwitch('disable-blink-features', 'AutomationControlled');
 
 // Window and title-bar button colors for each theme.
@@ -431,6 +431,8 @@ ipcMain.handle('youtube:resolve-live', async (_e, url) => {
 app.whenReady().then(async () => {
   applyLoginItem(); // keep Windows' list in step with the setting (and the app's current location)
   settings.load();
+  // Ask Twitch for the multi-view streams now, while the window opens.
+  if (settings.get().twitchPlayer !== 'embed') twitchStream.warm((settings.get().streams || []).filter((x) => x.platform === 'twitch' && !x.popped && x.player !== 'embed').map((x) => x.id));
   for (const [k, p] of Object.entries(PLATFORMS)) setupSession(session.fromPartition(p.partition), k);
   session.defaultSession.setUserAgent(CHROME_UA);
 

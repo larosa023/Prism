@@ -82,6 +82,7 @@ const DEFAULTS = {
   clipFolder: '',           // where clips are saved ('' = Videos → Prism Clips)
   lowLatency: true,         // play Twitch streams as close to live as twitch.tv does
   defaultQuality: 'source', // quality new streams open at: 'source' (highest) or 'auto' (fit the tile)
+  quietFit: true,           // streams you aren't listening to play the quality that fits their tile (looks the same, far less memory)
   startMuted: true,         // streams start muted (pick one to hear)
   tiktokMuted: true,        // TikTok starts muted
   evenVolume: false,        // even out loud and quiet streams

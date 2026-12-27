@@ -445,7 +445,7 @@
       this.lastPos = -1;
       this.lastFrames = -1;
       this.nudged = 0;
-      this.watchTimer = setInterval(() => { this.checkFrozen(); this.checkQuality(); this.checkDrift(); }, 2000);
+      this.watchTimer = setInterval(() => { this.checkFrozen(); this.checkQuality(); this.checkDrift(); this.checkFit(); }, 2000);
     }
     checkFrozen() {
       const v = this.video;
@@ -595,12 +595,47 @@
       this.lastRelock = Date.now();
       this.applyQuality();
     }
+    // The tile changed size (layout, chat, window): pick the fitting quality again.
+    checkFit() {
+      if (!this.hls || !this.quiet || this.quality !== 'source' || !this.hls.levels.length) return;
+      const want = this.fittedLevel();
+      if (want !== this.fitLevel) { this.fitLevel = want; this.applyQuality(); }
+    }
     wantedLevel() {
       const hls = this.hls;
       if (!hls || !hls.levels.length || this.quality === 'auto') return -1;
+      if (this.quality === 'source' && this.quiet) return this.fittedLevel();
       if (this.quality === 'source') return hls.levels.reduce((b, l, i) => (l.bitrate > hls.levels[b].bitrate ? i : b), 0);
       const want = Number(this.quality);
       return hls.levels.reduce((b, l, i) => (Math.abs(l.height - want) < Math.abs(hls.levels[b].height - want) ? i : b), 0);
+    }
+    // A stream you're not listening to plays the smallest quality that still
+    // has at least as many pixels as its tile shows (and the highest frame
+    // rate at that size): it looks the same, but decoding 1080p for a small
+    // muted tile was most of Prism's memory in multi-view. The stream with
+    // the sound and the priority stream stay at Source.
+    setQuiet(quiet) {
+      quiet = !!quiet;
+      if (this.quiet === quiet) return;
+      this.quiet = quiet;
+      this.lowSince = 0;
+      this.applyQuality();
+    }
+    fittedLevel() {
+      const levels = this.hls.levels, v = this.video, dpr = window.devicePixelRatio || 1;
+      const top = levels.reduce((b, l, i) => (l.bitrate > levels[b].bitrate ? i : b), 0);
+      const w = v.clientWidth * dpr, h = v.clientHeight * dpr;
+      if (!w || !h) return top;
+      // The picture's size inside the tile (16:9 unless the stream says otherwise).
+      const ar = (levels[top].width && levels[top].height) ? levels[top].width / levels[top].height : 16 / 9;
+      const showH = Math.min(h, w / ar);
+      let best = -1;
+      levels.forEach((l, i) => {
+        if (!l.height || l.height < showH * 0.95) return;
+        const b = best < 0 ? null : levels[best];
+        if (!b || l.height < b.height || (l.height === b.height && (l.frameRate || 0) > (b.frameRate || 0))) best = i;
+      });
+      return best < 0 ? top : best;
     }
     applyQuality() {
       const hls = this.hls;
@@ -719,4 +754,6 @@
   }
 
   window.NativeTwitchPlayer = NativeTwitchPlayer;
+  // Start reading the video library early when streams are about to play.
+  NativeTwitchPlayer.preload = () => loadHls().catch(() => {});
 })();
