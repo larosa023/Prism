@@ -104,17 +104,34 @@ function packCheers(groups, out) {
   for (const g of groups || []) for (const n of g.nodes || []) if (n.prefix) out[n.prefix.toLowerCase()] = { t: g.templateURL, p: n.prefix, tiers: (n.tiers || []).map((x) => x.bits).sort((a, b) => a - b) };
   return out;
 }
-async function chatAssets(l) {
-  l = login(l);
-  if (!globalAssets) {
-    const r = await gql(`query { badges { ${badgeQ} } cheerConfig { displayConfig { colors { bits color } } groups { ${cheerQ} } } }`);
+// Twitch's own badges and cheer colors change rarely: they're kept on disk for
+// a day, so chats show badges at once on start-up. All open chats share one
+// request for them, and each channel's own badges are asked for at the same
+// time (not after).
+const GLOBAL_FILE = () => require('path').join(require('electron').app.getPath('userData'), 'chat-badges.json');
+let globalJob = null;
+function globalChatAssets() {
+  if (globalAssets) return Promise.resolve(globalAssets);
+  if (globalJob) return globalJob;
+  const fs = require('fs');
+  try {
+    const saved = JSON.parse(fs.readFileSync(GLOBAL_FILE(), 'utf8'));
+    if (saved?.badges && Date.now() - saved.at < 24 * 60 * 60 * 1000) { globalAssets = saved; return Promise.resolve(globalAssets); }
+  } catch {}
+  globalJob = gql(`query { badges { ${badgeQ} } cheerConfig { displayConfig { colors { bits color } } groups { ${cheerQ} } } }`).then((r) => {
     if (!r.data?.badges) throw new Error(r.errors?.[0]?.message || 'No badges');
     globalAssets = {
       badges: packBadges(r.data.badges, {}),
       cheers: packCheers(r.data.cheerConfig?.groups, {}),
-      colors: (r.data.cheerConfig?.displayConfig?.colors || []).map((c) => [c.bits, c.color]).sort((a, b) => a[0] - b[0])
+      colors: (r.data.cheerConfig?.displayConfig?.colors || []).map((c) => [c.bits, c.color]).sort((a, b) => a[0] - b[0]),
+      at: Date.now()
     };
-  }
+    try { fs.writeFileSync(GLOBAL_FILE(), JSON.stringify(globalAssets)); } catch {}
+    return globalAssets;
+  }).finally(() => { globalJob = null; });
+  return globalJob;
+}
+async function channelChatAssets(l) {
   let ch = channelAssets.get(l);
   if (!ch && l) {
     const r = await gql(`query($l: String!) { user(login: $l) { broadcastBadges { ${badgeQ} } cheer { cheerGroups { ${cheerQ} } } } }`, { l });
@@ -122,7 +139,12 @@ async function chatAssets(l) {
     channelAssets.set(l, ch);
     if (channelAssets.size > 60) channelAssets.delete(channelAssets.keys().next().value);
   }
-  return { global: globalAssets, channel: ch || { badges: {}, cheers: {} } };
+  return ch;
+}
+async function chatAssets(l) {
+  l = login(l);
+  const [global, ch] = await Promise.all([globalChatAssets(), channelChatAssets(l)]);
+  return { global, channel: ch || { badges: {}, cheers: {} } };
 }
 
 const safe = (fn) => async (_e, ...a) => { try { return await fn(...a); } catch (e) { return { error: e.message }; } };
