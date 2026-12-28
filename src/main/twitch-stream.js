@@ -112,11 +112,11 @@ async function backupMaster(login, state, type) {
       try { tok = await accessToken(login, type, false, newDeviceId()); }
       catch { await new Promise((r) => setTimeout(r, 250)); tok = await accessToken(login, type, false, newDeviceId()); }
       const m = await fetchText(usherUrl(login, tok));
-      if (m.status !== 200) return null;
+      if (m.status !== 200) { note(state, type, 'list HTTP ' + m.status); return null; }
       const fresh = { variants: parseMaster(m.text), at: Date.now() };
       state.backups.set(type, fresh);
       return fresh;
-    } catch { return null; } finally { if (state.backups.get(type)?.pending) state.backups.delete(type); }
+    } catch (e) { note(state, type, /token/i.test(e.message) ? 'no pass' : 'error'); return null; } finally { if (state.backups.get(type)?.pending) state.backups.delete(type); }
   })();
   state.backups.set(type, { ...(b || {}), pending, at: b?.at || 0 });
   return pending;
@@ -126,10 +126,13 @@ function prewarmBackups(login, state) {
 }
 
 // One backup's media playlist at the quality being played, if it has no ads.
-// Like TwitchAdSolutions: if the copy we already had shows the ad too, a new
-// viewing session of the same kind is opened straight away and checked in the
-// same go (a viewer who joins mid-break is often spared that break), instead
-// of sitting out the whole break with the picture waiting.
+// Like TwitchAdSolutions: if the copy we already had shows a mid-roll too, a
+// new viewing session of the same kind is opened straight away and checked in
+// the same go (a viewer who joins mid-break is often spared that break).
+// A session's own opening ad (a pre-roll) is different: every new session
+// starts with one, so opening another each time only ever found ads. That
+// session is kept, and its opening ad is counted as played in the background
+// (one piece per check, never shown) until it's through.
 async function tryBackup(login, state, type, target) {
   for (let i = 0; i < 2; i++) {
     const before = state.backups.get(type);
@@ -138,14 +141,56 @@ async function tryBackup(login, state, type, target) {
     const v = b?.variants && closestVariant(b.variants, target);
     if (!v) return null;
     const media = await fetchText(v.url);
-    if (media.status !== 200) { state.backups.delete(type); if (fresh) return null; continue; }
-    if (!hasAds(media.text)) return { type, text: media.text, url: v.url };
-    // This session has the ad: forget it so the next try starts a new one.
+    if (media.status !== 200) { note(state, type, 'HTTP ' + media.status); state.backups.delete(type); if (fresh) return null; continue; }
+    if (!hasAds(media.text)) { note(state, type, 'clean'); return { type, text: media.text, url: v.url }; }
+    if (isPreroll(media.text)) {
+      note(state, type, 'opening ad');
+      playThroughPreroll(state, media.text, v.url);
+      return null;
+    }
+    note(state, type, 'mid-roll');
+    // This session has the break: forget it so the next try starts a new one.
     if (state.backups.get(type) === b) state.backups.delete(type);
     if (fresh) return null; // a brand-new session already had one: try again next time
   }
   return null;
 }
+
+// Between breaks, each backup's opening ad is played through in the
+// background (one backup every few seconds, at its smallest size, never
+// shown), so a backup is ready the moment a break starts instead of having
+// to sit out its own opening ad first.
+async function warmBackupPreroll(state) {
+  if (state.warming || Date.now() - (state.warmedAt || 0) < 6000) return;
+  state.warming = true; state.warmedAt = Date.now();
+  try {
+    const types = BACKUP_PLAYER_TYPES.filter((t) => state.backups.get(t)?.variants && !state.backups.get(t).clean);
+    if (!types.length) return;
+    const type = types[(state.warmTurn = ((state.warmTurn || 0) + 1)) % types.length];
+    const b = state.backups.get(type);
+    const v = closestVariant(b.variants, { res: '0x0', bw: 0 });
+    const media = v && await fetchText(v.url);
+    if (!media || media.status !== 200) return;
+    if (!hasAds(media.text)) b.clean = true;
+    else if (isPreroll(media.text)) playThroughPreroll(state, media.text, v.url, 3);
+  } catch {} finally { state.warming = false; }
+}
+
+// ---- Ad-break report ---------------------------------------------------------
+// What each check during an ad break found, kept for the last few hundred
+// checks so a break that goes wrong can be looked at (Settings → Copy ad-break
+// report). Nothing here leaves the computer unless you copy it.
+const adLog = [];
+function note(state, type, what) { if (state.poll) state.poll[type] = state.poll[type] ? state.poll[type] + ' > ' + what : what; }
+function logPoll(login, state, mainKind, outcome) {
+  const t = new Date().toTimeString().slice(0, 8);
+  const parts = Object.entries(state.poll || {}).map(([k, v]) => k + ': ' + v);
+  adLog.push(`${t} ${login} [${mainKind}] -> ${outcome}${parts.length ? ' | ' + parts.join(', ') : ''}`);
+  if (adLog.length > 400) adLog.splice(0, adLog.length - 400);
+  state.poll = null;
+}
+ipcMain.handle('twitch:ad-log', () => adLog.join('\n'));
+const isPreroll = (text) => /ROLL-TYPE="?PREROLL/i.test(text) || (/"preroll"/i.test(text) && !/"midroll"/i.test(text));
 
 // The ad-free backup to play during an ad break.
 //  - The backup already playing in this break is asked first, and kept while
@@ -270,8 +315,9 @@ ipcMain.handle('twitch:stream-master', async (_e, login) => {
 // and thrown away, never shown. Twitch moves a session past its opening ad as
 // the ad is fetched; with nothing fetched, that session could sit in its ad
 // for minutes, and the picture had nothing to show but black.
-function playThroughPreroll(state, text, base) {
+function playThroughPreroll(state, text, base, max = 1) {
   if (/"midroll"/i.test(text)) return;
+  let n = 0;
   const seen = state.adFetched || (state.adFetched = new Set());
   const lines = text.split('\n');
   for (let i = 0; i < lines.length - 1; i++) {
@@ -283,7 +329,7 @@ function playThroughPreroll(state, text, base) {
     seen.add(uri);
     if (seen.size > 200) seen.delete(seen.values().next().value);
     net.fetch(uri, { cache: 'no-store', signal: AbortSignal.timeout(10000) }).then((res) => res.arrayBuffer()).catch(() => {});
-    break;
+    if (++n >= max) break;
   }
 }
 
@@ -298,17 +344,21 @@ ipcMain.handle('twitch:stream-playlist', async (_e, login, url, opts) => {
     const lvl = levelState(state, url);
     if (!hasAds(r.text)) {
       const adEnded = state.inAd;
+      if (adEnded) { adLog.push(`${new Date().toTimeString().slice(0, 8)} ${login} break over`); if (adLog.length > 400) adLog.shift(); }
       state.inAd = false;
       state.adBackup = null;
       state.lastBackup = null;
       rememberSegments(state, r.text, url);
       // Keep the backups fresh for the next ad break.
       if (BACKUP_PLAYER_TYPES.some((t) => Date.now() - (state.backups.get(t)?.at || 0) > 4 * 60 * 1000)) prewarmBackups(login, state);
+      else warmBackupPreroll(state);
       const text = splice(lvl, r.text, 'main', prefetch);
       if (!text) return { wait: true };
       return adEnded ? { text, adEnded: true } : { text };
     }
     state.inAd = true;
+    state.poll = {};
+    const mainKind = isPreroll(r.text) ? 'opening ad' : 'mid-roll';
     playThroughPreroll(state, r.text, url);
     const backup = await backupMediaPlaylist(login, state, url);
     // An early segment from the main copy may have been the first ad. Only
@@ -321,6 +371,7 @@ ipcMain.handle('twitch:stream-playlist', async (_e, login, url, opts) => {
       state.lastBackup = { text: backup.text, type: backup.type, at: Date.now() };
       rememberSegments(state, backup.text, backup.url);
       const flush = lvl.flush.splice(0);
+      logPoll(login, state, mainKind, 'backup ' + backup.type);
       return { text: splice(lvl, backup.text, 'backup:' + backup.type, prefetch), ad: 'swapped', flush };
     }
     // The backup in use didn't answer this time: hand the player the same
@@ -328,6 +379,7 @@ ipcMain.handle('twitch:stream-playlist', async (_e, login, url, opts) => {
     const last = state.lastBackup;
     if (last && Date.now() - last.at < 12000) {
       const flush = lvl.flush.splice(0);
+      logPoll(login, state, mainKind, 'same backup again (' + last.type + ' slow)');
       return { text: splice(lvl, last.text, 'backup:' + last.type, false), ad: 'swapped', flush };
     }
     // No backup without ads: drop the ad segments (the picture waits). If
@@ -335,6 +387,7 @@ ipcMain.handle('twitch:stream-playlist', async (_e, login, url, opts) => {
     // and ask again rather than being handed the ad.
     const text = splice(lvl, r.text, 'main');
     const flush = lvl.flush.splice(0);
+    logPoll(login, state, mainKind, text ? 'ads cut, picture waits' : 'nothing but ads yet, black');
     return text ? { text, ad: 'stripped', flush } : { wait: true, ad: 'stripped' };
   } catch (e) {
     return { error: e.message };

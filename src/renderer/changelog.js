@@ -1,6 +1,15 @@
 // What's new in each version, newest first. Shown in the "What's new" window.
 window.PRISM_CHANGELOG = [
   {
+    version: '0.20.5',
+    date: 'Dec 28, 2026',
+    items: [
+      'Fixed streams going black for a whole ad break. To dodge a break, Prism switches to an ad-free copy of the stream, and when a copy also had the break it opened a new one. Every new copy starts with an ad of its own, so it kept opening new copies and never found a clean one. Now a new copy is kept and its opening ad is counted as played in the background (never shown), so it is ready a few seconds later.',
+      'Between breaks, Prism also clears those opening ads ahead of time, so an ad-free copy is usually ready the moment a break starts.',
+      'New in Settings, Ad blocking: "Copy report" copies what Prism saw during recent Twitch ad breaks. If a stream still freezes or goes black, paste it to Claude.'
+    ]
+  },
+  {
     version: '0.20.4',
     date: 'Dec 28, 2026',
     items: [

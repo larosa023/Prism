@@ -40,7 +40,8 @@ contextBridge.exposeInMainWorld('prism', {
     playlist: (login, url, opts) => ipcRenderer.invoke('twitch:stream-playlist', login, url, opts),
     forget: (login) => ipcRenderer.send('twitch:stream-forget', login),
     clip: (login, seconds) => ipcRenderer.invoke('twitch:clip', login, seconds),
-    showClip: (file) => ipcRenderer.invoke('clip:show', file)
+    showClip: (file) => ipcRenderer.invoke('clip:show', file),
+    adLog: () => ipcRenderer.invoke('twitch:ad-log')
   },
   twitchSearch: (q) => ipcRenderer.invoke('twitch:search', q),
   twitchFollowing: () => ipcRenderer.invoke('twitch:following'),

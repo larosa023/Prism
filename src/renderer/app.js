@@ -2731,6 +2731,13 @@
     $('#adblock-status').textContent = 'Rebuilding filters…';
   }));
 
+  $('#copy-adlog')?.addEventListener('click', async () => {
+    const log = await prism.twitchStream.adLog().catch(() => '');
+    if (!log) return toast('No ad breaks yet since Prism started.');
+    try { await navigator.clipboard.writeText(`Prism ${info.version} ad-break report\n${log}`); toast('Ad-break report copied. Paste it to Claude.'); }
+    catch { toast("Couldn't copy the report."); }
+  });
+
   function applySetting(k) {
     if (k === 'showKick') { applyKick(); renderAccounts(); }
     if (k === 'liveAlerts') paintBell();
