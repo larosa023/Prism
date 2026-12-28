@@ -195,7 +195,7 @@ async function backupMediaPlaylist(login, state, currentUrl) {
 // ad-free backup). The shared splicer (src/shared/hls-splice.js) gives every
 // segment Prism's own running number, skips video already shown, marks each
 // switch, drops ad segments and lists Twitch's early ("prefetch") segments.
-const { splice, markAds, levelState, parsePlaylist, hasAds, mapUri } = require('../shared/hls-splice');
+const { splice, markAds, levelState, parsePlaylist, hasAds, isAdInf, mapUri } = require('../shared/hls-splice');
 
 function stateFor(login) {
   let s = channels.get(login);
@@ -265,6 +265,28 @@ ipcMain.handle('twitch:stream-master', async (_e, login) => {
   }
 });
 
+// Like TwitchAdSolutions: during an ad that opens a viewing session (not a
+// mid-roll), one ad piece per playlist check is downloaded in the background
+// and thrown away, never shown. Twitch moves a session past its opening ad as
+// the ad is fetched; with nothing fetched, that session could sit in its ad
+// for minutes, and the picture had nothing to show but black.
+function playThroughPreroll(state, text, base) {
+  if (/"midroll"/i.test(text)) return;
+  const seen = state.adFetched || (state.adFetched = new Set());
+  const lines = text.split('\n');
+  for (let i = 0; i < lines.length - 1; i++) {
+    const l = lines[i].trim();
+    if (!l.startsWith('#EXTINF') || !isAdInf(l)) continue;
+    let uri = lines[i + 1].trim();
+    try { uri = new URL(uri, base).href; } catch { continue; }
+    if (seen.has(uri)) continue;
+    seen.add(uri);
+    if (seen.size > 200) seen.delete(seen.values().next().value);
+    net.fetch(uri, { cache: 'no-store', signal: AbortSignal.timeout(10000) }).then((res) => res.arrayBuffer()).catch(() => {});
+    break;
+  }
+}
+
 ipcMain.handle('twitch:stream-playlist', async (_e, login, url, opts) => {
   const prefetch = !!opts?.prefetch;
   login = String(login).toLowerCase();
@@ -287,6 +309,7 @@ ipcMain.handle('twitch:stream-playlist', async (_e, login, url, opts) => {
       return adEnded ? { text, adEnded: true } : { text };
     }
     state.inAd = true;
+    playThroughPreroll(state, r.text, url);
     const backup = await backupMediaPlaylist(login, state, url);
     // An early segment from the main copy may have been the first ad. Only
     // that is checked here: the main copy's own video must not be mixed in
