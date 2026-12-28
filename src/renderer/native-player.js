@@ -457,8 +457,22 @@
       const moving = pos !== this.lastPos && (frames < 0 || this.lastFrames < 0 || frames !== this.lastFrames);
       this.lastPos = pos;
       this.lastFrames = frames;
-      if (moving) { this.stuckSince = 0; this.nudged = 0; return; }
-      if (this.holdingForAd()) { this.stuckSince = 0; this.nudged = 0; return; }
+      if (moving) { this.stuckSince = 0; this.nudged = 0; this.heldSince = 0; return; }
+      if (this.holdingForAd()) {
+        // Waiting out a break whose ads are being cut out. If the picture has
+        // stood still for a whole minute of it, open the stream afresh once:
+        // a viewer who joins mid-break is often spared the rest of it, and a
+        // still picture for minutes is worse than a short reload.
+        if (!this.heldSince) this.heldSince = Date.now();
+        if (Date.now() - this.heldSince > 60000 && !this.holdReloaded) {
+          this.holdReloaded = true;
+          this.heldSince = 0;
+          this.onStatus('Ad break: reconnecting to the stream…');
+          if (this.isLive()) this.start(); else this.goLive();
+        }
+        this.stuckSince = 0; this.nudged = 0; return;
+      }
+      this.heldSince = 0;
       if (!this.stuckSince) { this.stuckSince = Date.now(); return; }
       const stuck = Date.now() - this.stuckSince;
       const justAfterAd = this.holdEnded && Date.now() - this.holdEnded < 20000;
@@ -525,6 +539,7 @@
       } else {
         if (this.adHold) this.holdEnded = Date.now();
         this.adHold = 0;
+        this.holdReloaded = false;
       }
       if (kind === 'ended') {
         // The ad break is over. The stream carries on from the backup without

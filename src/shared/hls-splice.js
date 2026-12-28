@@ -22,15 +22,24 @@
 
   // Content segments are titled "live"; ad segments carry an ad id instead.
   // (Playlists that don't title segments at all have no ads to find.)
+  const infTitle = (inf) => { const i = inf.indexOf(','); return i < 0 ? '' : inf.slice(i + 1).trim(); };
   function isAdInf(inf) {
-    const i = inf.indexOf(',');
-    const title = i < 0 ? '' : inf.slice(i + 1).trim();
+    const title = infTitle(inf);
     return title !== '' && title !== 'live';
   }
+  // Ads in this playlist: a segment titled as an ad, or an untitled one
+  // (Kick) inside an announced break. A segment titled "live" is never an
+  // ad, even inside a break's announced time span: Twitch announces how long
+  // a break may run (and keeps the announcement in the playlist after it),
+  // and the stream often comes back before that. Going by the span alone cut
+  // real video out for minutes, and turned down ad-free backups that only
+  // carried the announcement, so the picture froze until it ran out.
   function hasAds(text) {
-    if (/#EXT-X-DATERANGE[^\n]*stitched/i.test(text)) return true;
-    for (const m of text.matchAll(/^#EXTINF:[^\n]*/gm)) if (isAdInf(m[0])) return true;
-    return false;
+    const announced = /#EXT-X-DATERANGE[^\n]*stitched/i.test(text);
+    let titled = false;
+    for (const m of text.matchAll(/^#EXTINF:[^\n]*/gm)) { if (isAdInf(m[0])) return true; if (infTitle(m[0])) titled = true; }
+    if (!announced || titled) return false;
+    return parsePlaylist(text, false).segs.some((sg) => sg.ad);
   }
 
   // The time spans of announced ad breaks: [start, end] in ms.
@@ -63,6 +72,9 @@
         if (!withPrefetch || !last) continue;
         const url = line.slice(line.indexOf(':') + 1).trim();
         const pdt = last.pdt ? last.pdt + last.dur * 1000 : 0;
+        // An early segment inside an announced break may be the first ad
+        // (it has no title yet): leave it out until it arrives in full.
+        if (last.ad || inBreak(pdt)) continue;
         segs.push({ uri: url + PREFETCH_MARK, key: url, prefetch: true, dur: last.dur, pdt, ad: false, map: last.map,
           tags: [...(pdt ? [`#EXT-X-PROGRAM-DATE-TIME:${new Date(pdt).toISOString()}`] : []), `#EXTINF:${last.dur.toFixed(3)},live`] });
         continue;
@@ -75,7 +87,8 @@
       if (!line.startsWith('#')) {
         const inf = tags.find((t) => t.startsWith('#EXTINF')) || '';
         const pdtTag = tags.find((t) => t.startsWith('#EXT-X-PROGRAM-DATE-TIME:'));
-        segs.push({ uri: line, key: line, tags, map, dur: parseFloat(inf.slice(8)) || 2, pdt: pdtTag ? Date.parse(pdtTag.slice(25)) || 0 : 0, ad: isAdInf(inf) || inBreak(pdtTag ? Date.parse(pdtTag.slice(25)) : 0) });
+        const pdt = pdtTag ? Date.parse(pdtTag.slice(25)) || 0 : 0;
+        segs.push({ uri: line, key: line, tags, map, dur: parseFloat(inf.slice(8)) || 2, pdt, ad: isAdInf(inf) || (!infTitle(inf) && inBreak(pdt)) });
         tags = [];
       } else tags.push(line);
     }
