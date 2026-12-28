@@ -1,6 +1,14 @@
 // What's new in each version, newest first. Shown in the "What's new" window.
 window.PRISM_CHANGELOG = [
   {
+    version: '0.20.4',
+    date: 'Dec 28, 2026',
+    items: [
+      'Fixed a stream going black during an ad break (a mistake in 0.20.3). A stream whose picture stood still for a minute of a break was reconnected, and Twitch opens every new connection with an ad of its own, so it went black for the rest of the break. It no longer reconnects during a break.',
+      'When a stream opens straight into an ad, Prism now lets Twitch count that ad as played in the background, like TwitchAdSolutions does (you never see or hear it), so the stream starts sooner.'
+    ]
+  },
+  {
     version: '0.20.3',
     date: 'Dec 28, 2026',
     items: [
