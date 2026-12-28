@@ -1,6 +1,14 @@
 // What's new in each version, newest first. Shown in the "What's new" window.
 window.PRISM_CHANGELOG = [
   {
+    version: '0.20.3',
+    date: 'Dec 28, 2026',
+    items: [
+      'Fixed a stream freezing for minutes on "Ad break: ads removed, stream resumes shortly". Twitch says how long a break may run and keeps saying it after the ads end; Prism went by that and cut out real video, and turned down ad-free backups that carried the same note. Now only real ad pieces are cut, so the stream (or its backup) plays as soon as the ads stop.',
+      'If a picture still stands still for a whole minute of an ad break, Prism reconnects the stream once.'
+    ]
+  },
+  {
     version: '0.20.2',
     date: 'Dec 27, 2026',
     items: [
