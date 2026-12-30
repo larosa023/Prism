@@ -317,7 +317,11 @@
         ...(this.kind === 'kick' ? { pLoader: makeKickLoader(Hls.DefaultConfig.loader, this), fLoader: makeFragLoader(streamingLoader(), this),
           progressive: window.PRISM_LOW_LATENCY !== false } : {}),
         ...(vod ? { loader: makeVodLoader(this.login), startPosition: this.startAt || -1 } : {}),
-        enableWorker: true,
+        // Video is unpacked on the window's own thread rather than in a
+        // separate worker per stream: four streams meant four extra
+        // JavaScript engines (about 45 MB) for a job that takes the window
+        // well under 1% of its time.
+        enableWorker: false,
         // Low latency: lets the player speed up a touch to stay near live.
         lowLatencyMode: (this.kind === 'twitch' || this.kind === 'kick') && window.PRISM_LOW_LATENCY !== false,
         // Keep only a few seconds of video in memory per stream (YouTube's
@@ -356,6 +360,25 @@
         this.video.play().catch(() => {});
       });
       hls.on(Hls.Events.FRAG_BUFFERED, () => { this.everPlayed = true; if (this.fatalCount) this.fatalCount = 0; });
+      // Twitch's (and Kick's) newest piece of video arrives while it's still
+      // being made, 2 s at a time. hls.js only shows the picture once that
+      // whole piece is in, so a starting stream stayed black for up to 2 s
+      // with video already there. Start as soon as 0.8 s of it is in: no
+      // closer to live than Prism plays anyway, and it no longer has to
+      // speed up afterwards to catch up.
+      if ((this.kind === 'twitch' || this.kind === 'kick') && window.PRISM_LOW_LATENCY !== false && !this.startAt) {
+        const early = () => {
+          const v = this.video, b = v.buffered;
+          if (this.hls !== hls || !b.length) return;
+          const start = b.start(0), end = b.end(b.length - 1);
+          if (v.currentTime < start - 0.05 && end - start < 0.8) return;
+          hls.off(Hls.Events.BUFFER_APPENDED, early);
+          if (v.currentTime >= start - 0.05) return; // already started
+          try { v.currentTime = start + 0.05; } catch {}
+          v.play().catch(() => {});
+        };
+        hls.on(Hls.Events.BUFFER_APPENDED, early);
+      }
       // The stream ended (the playlist stopped being live): check whether
       // they're offline now.
       hls.on(Hls.Events.LEVEL_LOADED, (_e, data) => {

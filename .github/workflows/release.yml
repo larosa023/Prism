@@ -56,6 +56,10 @@ jobs:
 
       - run: npm ci
 
+      # The ad-break tests must pass before anything is built or published.
+      - name: Test
+        run: npm test
+
       # When started by hand or by a push to main, tag the commit with the
       # version from package.json so the release has a tag to attach to.
       # (A tag pushed here doesn't start this workflow a second time.)

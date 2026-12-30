@@ -1,8 +1,26 @@
 // Built-in updater: checks GitHub Releases (larosa023/Prism), downloads in
 // the background, and installs when you restart.
 const { app } = require('electron');
-const { autoUpdater } = require('electron-updater');
 const settings = require('./settings');
+
+// electron-updater is a large library: it's loaded when the first check is
+// due (a few seconds after start), not while Prism's window is opening.
+let updater = null;
+function lib() {
+  if (updater) return updater;
+  updater = require('electron-updater').autoUpdater;
+  updater.autoDownload = true;
+  updater.autoInstallOnAppQuit = true;
+  updater.allowPrerelease = false;
+  updater.on('checking-for-update', () => emit({ status: 'checking', error: null }));
+  updater.on('update-available', () => { retries = 0; clearTimeout(retryTimer); });
+  updater.on('update-available', (i) => emit({ status: 'downloading', available: i.version, percent: 0 }));
+  updater.on('update-not-available', () => { retries = 0; clearTimeout(retryTimer); emit({ status: 'up-to-date', checkedAt: Date.now() }); });
+  updater.on('download-progress', (p) => emit({ status: 'downloading', percent: Math.round(p.percent) }));
+  updater.on('update-downloaded', (i) => emit({ status: 'ready', available: i.version }));
+  updater.on('error', (e) => failed(e));
+  return updater;
+}
 
 let send = () => {};
 let state = { status: 'idle', version: app.getVersion() };
@@ -14,18 +32,6 @@ function emit(patch) {
 
 function init(sendToUi) {
   send = sendToUi;
-  autoUpdater.autoDownload = true;
-  autoUpdater.autoInstallOnAppQuit = true;
-  autoUpdater.allowPrerelease = false;
-
-  autoUpdater.on('checking-for-update', () => emit({ status: 'checking', error: null }));
-  autoUpdater.on('update-available', () => { retries = 0; clearTimeout(retryTimer); });
-  autoUpdater.on('update-available', (i) => emit({ status: 'downloading', available: i.version, percent: 0 }));
-  autoUpdater.on('update-not-available', () => { retries = 0; clearTimeout(retryTimer); emit({ status: 'up-to-date', checkedAt: Date.now() }); });
-  autoUpdater.on('download-progress', (p) => emit({ status: 'downloading', percent: Math.round(p.percent) }));
-  autoUpdater.on('update-downloaded', (i) => emit({ status: 'ready', available: i.version }));
-  autoUpdater.on('error', (e) => failed(e));
-
   if (!app.isPackaged) {
     emit({ status: 'dev', error: null });
     return;
@@ -66,12 +72,12 @@ function check(isRetry = false) {
   if (!app.isPackaged) return emit({ status: 'dev' });
   if (state.status === 'downloading' || state.status === 'ready') return state;
   if (!isRetry) { retries = 0; clearTimeout(retryTimer); }
-  autoUpdater.checkForUpdates().catch((e) => failed(e));
+  lib().checkForUpdates().catch((e) => failed(e));
   return state;
 }
 
 function install() {
-  if (state.status === 'ready') autoUpdater.quitAndInstall(true, true);
+  if (state.status === 'ready') lib().quitAndInstall(true, true);
 }
 
 module.exports = { init, check, install, getState: () => state };

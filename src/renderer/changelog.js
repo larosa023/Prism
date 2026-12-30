@@ -1,6 +1,15 @@
 // What's new in each version, newest first. Shown in the "What's new" window.
 window.PRISM_CHANGELOG = [
   {
+    version: '0.20.6',
+    date: 'Dec 30, 2026',
+    items: [
+      'Streams start sooner. Twitch sends its newest video while it is still being made, and Prism used to wait for a whole 2-second piece before showing any of it. Now the picture starts as soon as part of it is in. In a 4-stream test, the first stream showed in 1.2 s instead of 2.0 s, and all 4 in 1.5 s instead of 2.1 s.',
+      'Less memory in multi-view: video is unpacked by Prism\'s window itself instead of by a separate background helper for every stream. In the same test, Prism went from about 820 MB to 780 MB with 4 muted streams.',
+      'The window opens a little sooner: the updater and the ad blocker\'s library now load just after it instead of before it.'
+    ]
+  },
+  {
     version: '0.20.5',
     date: 'Dec 28, 2026',
     items: [

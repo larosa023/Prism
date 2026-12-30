@@ -1,7 +1,7 @@
 {
   "name": "prism",
   "productName": "Prism",
-  "version": "0.20.5",
+  "version": "0.20.6",
   "description": "Lightweight, ad-light multi-stream client for Twitch, YouTube, TikTok and Kick",
   "main": "src/main/main.js",
   "author": "Anthony LaRosa",
@@ -12,6 +12,8 @@
   },
   "scripts": {
     "start": "electron .",
+    "test": "node --test \"test/*.test.js\"",
+    "bench": "node bench/run.js",
     "dist": "electron-builder --win",
     "release": "electron-builder --win --publish always"
   },

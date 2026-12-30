@@ -4,7 +4,9 @@
 const { app, ipcMain, net, utilityProcess } = require('electron');
 const fs = require('fs');
 const path = require('path');
-const { ElectronBlocker, fetchResources } = require('@ghostery/adblocker-electron');
+// The blocking library is loaded when the engine is (just after the window
+// opens), not before: it's large, and the window shouldn't wait on it.
+const lib = () => require('@ghostery/adblocker-electron');
 const settings = require('./settings');
 
 const UBO = 'https://ublockorigin.github.io/uAssets/filters';
@@ -111,7 +113,7 @@ function loadSaved(key) {
   try {
     const meta = JSON.parse(fs.readFileSync(ENGINE_META(), 'utf8'));
     if (meta.key !== key) return null;
-    const engine = ElectronBlocker.deserialize(new Uint8Array(fs.readFileSync(ENGINE_FILE())));
+    const engine = lib().ElectronBlocker.deserialize(new Uint8Array(fs.readFileSync(ENGINE_FILE())));
     return { engine: finish(engine), rules: meta.rules };
   } catch {
     return null;
@@ -133,7 +135,7 @@ async function resourcesText(force) {
   const resFile = path.join(cacheDir(), 'resources.json');
   if (!force && !isStale(resFile)) return;
   try {
-    const r = await fetchResources(download);
+    const r = await lib().fetchResources(download);
     fs.mkdirSync(cacheDir(), { recursive: true });
     fs.writeFileSync(resFile, r);
   } catch {}
@@ -152,7 +154,7 @@ async function build(force = false) {
   fs.mkdirSync(cacheDir(), { recursive: true });
   const { rules } = await buildInProcess(enabled.map((k) => path.join(cacheDir(), k + '.txt')), [s.customFilters || '', allowlistRules(), BUILTIN_RULES].join('\n'));
   try { fs.writeFileSync(ENGINE_META(), JSON.stringify({ key: cacheKey(enabled), rules, at: Date.now() })); } catch {}
-  return { engine: finish(ElectronBlocker.deserialize(new Uint8Array(fs.readFileSync(ENGINE_FILE())))), rules, fromCache: false };
+  return { engine: finish(lib().ElectronBlocker.deserialize(new Uint8Array(fs.readFileSync(ENGINE_FILE())))), rules, fromCache: false };
 }
 
 // The engine registers app-wide IPC handlers each time it's turned on for a
