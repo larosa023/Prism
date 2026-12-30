@@ -2,6 +2,10 @@
 
 A lightweight, ad-light stream client for Windows. Twitch comes first, with YouTube, TikTok, and (optionally) Kick alongside.
 
+![Prism playing four streams in multi-view: hovering a tile, giving one the sound, switching to Focus and back to the grid](docs/preview.gif)
+
+*Four streams in multi-view at Prism's normal window size. The streams in this clip are generated sample video, not real channels.*
+
 ## Features
 
 - **Lightweight Twitch player**: Twitch streams play in Prism's own video player (hls.js) instead of a separate player.twitch.tv page per stream, so several streams use a fraction of the memory. Quality fits the tile size automatically (or pick one per stream), only a few seconds of video are buffered, and ad breaks switch to Twitch's ad-free backup stream. If a stream won't play, that tile falls back to Twitch's own player. *Settings → Performance → Twitch player* switches back to Twitch's player for all streams.
@@ -52,12 +56,22 @@ Type into the bar at the top (or press `Ctrl+L`):
 ```bash
 npm install
 npm start
+npm test        # ad-break tests for the lightweight Twitch player
+```
+
+### Bench
+
+`bench/` measures start-up, memory and CPU with four Twitch tiles playing generated sample video from a stand-in Twitch on your own computer (no real streams are used). It runs Electron in a virtual screen, so it needs Linux with `xvfb`, `ffmpeg` and `openssl`.
+
+```bash
+bench/make-video.sh                  # once: makes the sample video in bench/media
+node bench/run.js --runs 3           # this checkout
+node bench/run.js --app ../old-prism # another copy, to compare
+SET=preview DUR=40 bench/make-video.sh && node bench/preview.js   # re-records docs/preview.gif
 ```
 
 ## Release a new version
 
-1. Bump `version` in `package.json` (for example `0.1.1`), add an entry at the top of `src/renderer/changelog.js`, and commit.
-2. Tag and push: `git tag v0.1.1 && git push origin main --tags`.
-3. GitHub Actions builds `Prism-Setup-0.1.1.exe` and publishes the release. Installed copies update themselves.
+Bump `version` in `package.json`, add an entry at the top of `src/renderer/changelog.js`, and push to `main`. The Release workflow runs the tests, builds the installer and publishes it when the version is newer than every release; pushes that don't raise the version build nothing. Installed copies update themselves.
 
 To build locally without publishing, run `npm run dist`; the installer lands in `dist/`.
