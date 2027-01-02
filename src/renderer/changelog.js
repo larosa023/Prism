@@ -1,6 +1,14 @@
 // What's new in each version, newest first. Shown in the "What's new" window.
 window.PRISM_CHANGELOG = [
   {
+    version: '0.20.8',
+    date: 'Jan 2, 2027',
+    items: [
+      'Fixed short freezes turning into long ones. When a stream froze or lost its connection, Prism reconnected with a brand-new Twitch viewing session. Twitch starts every new session with an ad, and the ad-free copies Prism had ready were thrown away, so a few seconds of freeze became a black tile until that ad was through. A reconnect now carries on in the same session.',
+      'Streams freeze less on a shaky connection. Prism now plays Twitch 6 s behind live instead of 4, which rides out a piece of video arriving a second or two late (about half the pauses in testing). After a pause it stays a little further back for 10 minutes instead of 45 seconds, so the same pause doesn\'t come straight back.'
+    ]
+  },
+  {
     version: '0.20.7',
     date: 'Jan 1, 2027',
     items: [

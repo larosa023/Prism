@@ -150,6 +150,9 @@ async function measure() {
       await sleep(1000);
     }
   }
+  // BENCH_BUSY=ms: keeps the window's thread busy that long every 100 ms
+  // (like a fast chat with lots of emotes), to see whether video keeps up.
+  if (process.env.BENCH_BUSY) await win.webContents.executeJavaScript(`setInterval(() => { const t = performance.now(); while (performance.now() - t < ${Number(process.env.BENCH_BUSY)}); }, 100); 1`).catch(() => {});
   await sample('muted', 15000, 20000);
   res.heaps = {
     renderJSMB: Math.round((await win.webContents.executeJavaScript('performance.memory.usedJSHeapSize').catch(() => 0)) / 1048576),

@@ -284,9 +284,21 @@ function warm(logins) {
   }
 }
 
-ipcMain.handle('twitch:stream-master', async (_e, login) => {
+ipcMain.handle('twitch:stream-master', async (_e, login, opts = {}) => {
   login = String(login).toLowerCase();
   try {
+    // A reconnect (the picture froze, the connection dropped, the tile came
+    // back from the background) carries on in the viewing session it already
+    // had. A new session starts with an ad of its own, and the ad-free
+    // backups that were ready got thrown away too, so a stall of a few
+    // seconds became a black tile until that ad was through.
+    const had = channels.get(login);
+    if (opts.reuse && had?.masterText && Date.now() - had.masterAt < 10 * 60 * 1000) {
+      had.levels.clear();
+      had.inAd = false;
+      had.lastBackup = null;
+      return { master: had.masterText };
+    }
     // A playlist asked for at start-up is used once, if it's under 15 s old.
     const e = early.get(login);
     early.delete(login);
@@ -294,6 +306,8 @@ ipcMain.handle('twitch:stream-master', async (_e, login) => {
     if (m.status === 404 || m.status === 403) return { offline: true };
     if (m.status !== 200) return { error: 'HTTP ' + m.status };
     const state = stateFor(login);
+    state.masterText = m.text;
+    state.masterAt = Date.now();
     state.variants.clear();
     state.backups.clear();
     state.levels.clear();

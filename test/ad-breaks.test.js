@@ -200,3 +200,16 @@ test('ad-break report records each check of a break', async () => {
   assert.match(log, /midroll \[mid-roll\] -> backup /);
   assert.match(log, /allads \[mid-roll\] -> ads cut/);
 });
+
+test('a reconnect keeps the viewing session, so it opens with no ad of its own (0.20.8)', async () => {
+  // Every new main session (player type "popout") opens with an ad.
+  withServer({ onSession: (sess, s) => { if (sess.type === 'popout') sess.ad = { kind: 'preroll', need: 3 }; } });
+  const first = await call('twitch:stream-master', 'again');
+  const sessions = server.n;
+  const again = await call('twitch:stream-master', 'again', { reuse: true });
+  assert.equal(again.master, first.master, 'same quality list, same session');
+  assert.equal(server.n, sessions, 'no new session opened');
+  const fresh = await call('twitch:stream-master', 'again');
+  assert.notEqual(fresh.master, first.master, 'a plain start still opens a new session');
+  call('twitch:stream-forget', 'again');
+});

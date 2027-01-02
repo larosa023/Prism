@@ -91,8 +91,11 @@ function start({ media, channels, key, cert, port = 0, chat = false }) {
       const n = Number(m[3]);
       // Like Twitch: a segment is made over its 2 s, and an early
       // ("prefetch") request gets its bytes as they're made (chunked).
-      const begin = clock0 + n * SEG * 1000, end = begin + SEG * 1000;
-      if (begin - Date.now() > 6000) return send(res, 404, '');
+      // BENCH_JITTER=ms: a quarter of the pieces arrive up to that much late,
+      // like a real network having a bad moment.
+      const J = Number(process.env.BENCH_JITTER) || 0, late = J && Math.random() < 0.25 ? Math.random() * J : 0;
+      const begin = clock0 + n * SEG * 1000 + late, end = begin + SEG * 1000;
+      if (begin - late - Date.now() > 6000) return send(res, 404, '');
       const file = path.join(media, m[1], m[2], `s${String(n % segCount[m[1]]).padStart(3, '0')}.ts`);
       fs.readFile(file, (err, b) => {
         if (err) return send(res, 404, '');

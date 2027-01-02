@@ -36,7 +36,7 @@ contextBridge.exposeInMainWorld('prism', {
     onStatus: on('twitch:adscript-status')
   },
   twitchStream: {
-    master: (login) => ipcRenderer.invoke('twitch:stream-master', login),
+    master: (login, opts) => ipcRenderer.invoke('twitch:stream-master', login, opts),
     playlist: (login, url, opts) => ipcRenderer.invoke('twitch:stream-playlist', login, url, opts),
     forget: (login) => ipcRenderer.send('twitch:stream-forget', login),
     clip: (login, seconds) => ipcRenderer.invoke('twitch:clip', login, seconds),

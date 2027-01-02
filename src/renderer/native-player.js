@@ -22,9 +22,11 @@
   const liveSync = (kind) => {
     const low = window.PRISM_LOW_LATENCY !== false;
     if (kind === 'kick') return low ? 3 : 8;
-    // Twitch with early video, played while it arrives: about as close as
-    // twitch.tv (in testing, 4 s of cushion was the closest without pauses).
-    return low ? (window.PRISM_TWITCH_SYNC || 4) : 9;
+    // Twitch with early video, played while it arrives. 4 s was smooth on a
+    // steady connection, but a network having a bad moment (a piece arriving
+    // a second or two late) froze the picture; 6 s rides that out (about half
+    // the pauses in testing) and is still closer than twitch.tv's normal mode.
+    return low ? (window.PRISM_TWITCH_SYNC || 6) : 9;
   };
   const LIVE_MAX_BEHIND = 16;
   // YouTube's live segments are longer (often 5 s) and vary by stream, so
@@ -173,7 +175,7 @@
         const ask = () => {
           armTimer();
           return context.url.startsWith(MASTER_PREFIX)
-            ? prism.twitchStream.master(login).then((r) => (r.master ? { text: r.master } : r))
+            ? prism.twitchStream.master(login, { reuse: !!player?.reconnecting }).then((r) => { if (player) player.reconnecting = false; return r.master ? { text: r.master } : r; })
             : prism.twitchStream.playlist(login, context.url, { prefetch: window.PRISM_LOW_LATENCY !== false && !player?.noPrefetch });
         };
         // Nothing but ads so far (a pre-roll, with no ad-free copy to swap
@@ -340,7 +342,7 @@
         maxLiveSyncPlaybackRate: 1.1,
         // A hiccup adds this much delay (hls.js default: 1 s each, up to a
         // whole segment, and it never gives it back; see relaxLatency()).
-        liveSyncOnStallIncrease: 0.5,
+        liveSyncOnStallIncrease: 1,
         // Pick a quality that fits the tile, so small tiles don't decode 1080p.
         capLevelToPlayerSize: this.quality === 'auto',
         startLevel: -1,
@@ -402,6 +404,9 @@
         // problems hand the stream to the site's own player.
         if (this.fatalCount <= 3 || data.type === Hls.ErrorTypes.NETWORK_ERROR) {
           this.onStatus('Reconnecting…');
+          // The first tries keep the same viewing session; if that keeps
+          // failing (it may have run out), a new one.
+          this.reconnecting = this.fatalCount <= 2;
           this.retryTimer = setTimeout(() => this.start(), Math.min(15000, 2000 * this.fatalCount));
           return;
         }
@@ -492,6 +497,7 @@
         this.onStatus('Stream froze, reloading…');
         this.stuckSince = 0;
         if (!this.isLive()) this.startAt = v.currentTime;
+        this.reconnecting = true;
         this.start();
       } else if (stuck >= 12000 && this.nudged < 2) {
         this.nudged = 2;
@@ -523,14 +529,15 @@
     }
 
     // Each hiccup makes the player sit a little further behind live, and it
-    // never gives that back by itself. After 45 s of smooth playing, go back
-    // to the normal distance (it then catches up gently).
+    // never gives that back by itself. After 10 minutes of smooth playing, go back
+    // to the normal distance (it then catches up gently). It was 45 s, which brought back the
+    // same pause a minute later on a connection that was still shaky.
     relaxLatency() {
       const hls = this.hls;
       if (!hls || !this.isLive() || this.rewound) return;
       const lc = hls.latencyController;
       if (!lc || !lc.stallCount || this.kind === 'youtube') return;
-      if (Date.now() - (this.lastStall || 0) < 45000) return;
+      if (Date.now() - (this.lastStall || 0) < 10 * 60 * 1000) return;
       try { hls.targetLatency = liveSync(this.kind); } catch {}
     }
 
@@ -723,7 +730,7 @@
       // Briefly away: carry on from where the download stopped. Longer: reload
       // at live (the old position is long gone from Twitch's playlist).
       if (!this.isLive()) { if (this.hls) try { this.hls.startLoad(); } catch {} this.video.play().catch(() => {}); this.watch(); return; }
-      if (!this.hls || away > 20000) return this.start();
+      if (!this.hls || away > 20000) { this.reconnecting = away < 5 * 60 * 1000; return this.start(); }
       try { this.hls.startLoad(-1); } catch {}
       this.goLive();
       this.watch();
