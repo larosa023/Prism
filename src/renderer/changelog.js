@@ -1,6 +1,16 @@
 // What's new in each version, newest first. Shown in the "What's new" window.
 window.PRISM_CHANGELOG = [
   {
+    version: '0.20.7',
+    date: 'Jan 1, 2027',
+    items: [
+      'New: offline tiles fill themselves. When a streamer goes offline while you watch, their tile counts down 2 minutes (they often restart), then switches in place to the most-watched live channel you follow that isn\'t already on screen, one in the same game first. It keeps the tile\'s spot and volume, and the toast has Undo.',
+      'When the original streamer is live again, a toast offers "Switch back".',
+      'The OFFLINE card says who it will switch to and when, with "Switch now" and "Keep waiting" (stays on that streamer). Streams that were already offline when you added them are left alone, since you\'re waiting for those on purpose.',
+      'Settings → Performance: "Fill offline tiles" turns it off, and "Wait before filling" picks 1, 2, 5 or 10 minutes.'
+    ]
+  },
+  {
     version: '0.20.6',
     date: 'Dec 30, 2026',
     items: [

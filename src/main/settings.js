@@ -84,6 +84,8 @@ const DEFAULTS = {
   defaultQuality: 'source', // quality new streams open at: 'source' (highest) or 'auto' (fit the tile)
   animations: true,         // short animations (tiles rearranging, a stream joining, chat opening…)
   quietFit: true,           // streams you aren't listening to play the quality that fits their tile (looks the same, far less memory)
+  autoFill: true,           // a tile whose streamer went offline switches to a live channel you follow
+  autoFillDelay: 120,       // ...after this many seconds
   startMuted: true,         // streams start muted (pick one to hear)
   tiktokMuted: true,        // TikTok starts muted
   evenVolume: false,        // even out loud and quiet streams

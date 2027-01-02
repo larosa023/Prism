@@ -499,8 +499,11 @@
       h('div', { class: 'off-badge', text: 'OFFLINE' }),
       h('div', { class: 'off-name', text: s.label || s.id }),
       h('div', { class: 'off-when' }),
+      h('div', { class: 'off-fill', hidden: true }),
       h('div', { class: 'off-actions' },
         h('button', { class: 'btn', text: 'Check now', onclick: () => t.reload() }),
+        h('button', { class: 'btn off-keep', hidden: true, text: 'Keep waiting', title: "Don't switch this tile to another channel", onclick: () => { s.keepWaiting = true; persistStreams(); AutoFill.paint(t); } }),
+        h('button', { class: 'btn off-now', hidden: true, text: 'Switch now', onclick: () => AutoFill.fill(t, true) }),
         s.platform === 'twitch' ? h('button', { class: 'btn', text: 'Past broadcasts', onclick: () => openVodBrowser(s.id) }) : null,
         h('button', { class: 'btn', text: 'Remove', onclick: () => removeStream(key) })));
     t.el = h('div', { class: 'tile', 'data-key': key }, media, t.offEl, bar, infoEl, statusEl, mutedTag, t.behindEl || null);
@@ -942,9 +945,128 @@
       toast(`${name} is live again.`);
     }
     t.offEl.hidden = !offline;
+    if (!offline) t.stream.keepWaiting = false;
+    AutoFill.paint(t);
     t.el?.classList.toggle('is-offline', offline);
     document.querySelectorAll(`[data-key="${CSS.escape(keyOf(t.stream))}"]`).forEach((el) => { if (el !== t.el) el.classList.toggle('is-offline', offline); });
   }
+
+  // ---- Auto-fill offline tiles -------------------------------------------------
+  // A streamer who goes offline while you watch leaves their tile on OFFLINE.
+  // After a short wait (they often restart), the tile switches in place to
+  // the most-watched live channel you follow that isn't already on screen,
+  // one in the same game first. When the original is live again, a toast
+  // offers to switch back. Streams that were already offline when you added
+  // them are left alone (you're waiting for those on purpose).
+  const AutoFill = (() => {
+    const delay = () => (Number(S.autoFillDelay) || 120) * 1000;
+    const on = () => S.autoFill !== false;
+    const eligible = (t) => on() && t.offline && t.offSince && !t.stream.keepWaiting && !t.stream.popped &&
+      (t.stream.platform === 'twitch' || t.stream.platform === 'kick');
+    function pick(t) {
+      const inView = new Set(streams.map(keyOf));
+      const skip = new Set(t.stream.filledFrom || []);
+      const options = [];
+      for (const e of liveMerged()) {
+        for (const pf of ['twitch', 'kick']) {
+          const c = e[pf];
+          if (!c) continue;
+          const k = pf + ':' + c.login.toLowerCase();
+          if (inView.has(k) || skip.has(k)) continue;
+          options.push({ platform: pf, id: c.login.toLowerCase(), label: c.name || c.login, game: c.game || e.game || '', viewers: c.viewers || 0 });
+          break; // one per person (Twitch first)
+        }
+      }
+      if (!options.length) return null;
+      const game = (t.lastGame || '').toLowerCase();
+      return (game && options.find((o) => o.game.toLowerCase() === game)) || options[0];
+    }
+    function paint(t) {
+      if (!t?.offEl) return;
+      const fillEl = t.offEl.querySelector('.off-fill');
+      const keep = t.offEl.querySelector('.off-keep');
+      const now = t.offEl.querySelector('.off-now');
+      const show = eligible(t);
+      fillEl.hidden = keep.hidden = now.hidden = !show;
+      if (!show) return;
+      const left = Math.max(0, Math.ceil((t.offSince + delay() - Date.now()) / 1000));
+      const next = pick(t);
+      fillEl.textContent = next
+        ? `Switching to ${next.label}${next.game ? ' (' + next.game + ')' : ''} in ${left >= 60 ? Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0') : left + 's'}.`
+        : 'No one else you follow is live to switch to.';
+      now.hidden = !next;
+    }
+    function fill(t, force) {
+      if (!eligible(t) || (!force && Date.now() - t.offSince < delay())) return;
+      const next = pick(t);
+      if (!next) return;
+      const old = t.stream;
+      const oldKey = keyOf(old);
+      const i = streams.indexOf(old);
+      if (i < 0) return;
+      const s = {
+        platform: next.platform, id: next.id, label: next.label,
+        muted: old.muted, ducked: old.ducked, volume: old.volume,
+        // Who this tile was for (to offer switching back), and who it has
+        // already been, so it never bounces between the same channels.
+        filledFor: old.filledFor || { platform: old.platform, id: old.id, label: old.label || old.id },
+        filledFrom: [...(old.filledFrom || []), oldKey].slice(-10)
+      };
+      const key = keyOf(s);
+      streams[i] = s;
+      persistStreams();
+      if (old.platform === 'twitch') { chat.part(old.id); dropChatPane('twitch:' + old.id); userLogs.delete(old.id); logTotals.delete(old.id); }
+      dropChatPane(oldKey);
+      if (s.platform === 'twitch') joinChat(s.id);
+      if (focusKey === oldKey) focusKey = key;
+      const chatWas = chatKey === oldKey;
+      if (chatWas) chatKey = null;
+      renderStage();
+      if (chatWas) setChat(s.platform === 'twitch' && canMerge() ? MERGED : key);
+      refreshStreamInfo();
+      markLive();
+      toast(`${old.label || old.id} is offline, so that tile now shows ${s.label}.`, { label: 'Undo', run: () => swap(key, { ...old, keepWaiting: true }) });
+    }
+    // Put a stream back in another one's place (Undo, Switch back).
+    function swap(fromKey, target) {
+      const i = streams.findIndex((x) => keyOf(x) === fromKey);
+      if (i < 0) return;
+      const cur = streams[i];
+      if (streams.some((x, j) => j !== i && keyOf(x) === keyOf(target))) return toast(`${target.label || target.id} is already in multi-view.`);
+      const s = { platform: target.platform, id: target.id, label: target.label || target.id, muted: cur.muted, ducked: cur.ducked, volume: cur.volume, keepWaiting: !!target.keepWaiting };
+      streams[i] = s;
+      persistStreams();
+      if (cur.platform === 'twitch') { chat.part(cur.id); dropChatPane('twitch:' + cur.id); userLogs.delete(cur.id); logTotals.delete(cur.id); }
+      dropChatPane(fromKey);
+      if (s.platform === 'twitch') joinChat(s.id);
+      if (focusKey === fromKey) focusKey = keyOf(s);
+      if (chatKey === fromKey) chatKey = null;
+      renderStage();
+      refreshStreamInfo();
+      markLive();
+    }
+    // The streamer a tile was filled for is live again: offer to switch back.
+    function checkReturns() {
+      const live = new Set();
+      for (const e of liveMerged()) for (const pf of ['twitch', 'kick']) if (e[pf]) live.add(pf + ':' + e[pf].login.toLowerCase());
+      for (const s of streams) {
+        const f = s.filledFor;
+        if (!f || s.returnOffered) continue;
+        const k = keyOf(f);
+        if (!live.has(k) || streams.some((x) => keyOf(x) === k)) continue;
+        s.returnOffered = true;
+        persistStreams();
+        toast(`${f.label || f.id} is live again.`, { label: 'Switch back', run: () => swap(keyOf(s), f) }, 15000);
+      }
+    }
+    setInterval(() => {
+      for (const t of [...tiles.values()]) { paint(t); fill(t); }
+      checkReturns();
+    }, 5000);
+    return { paint, fill, pick };
+  })();
+  // For checking things from the developer tools.
+  window.PrismDebug = { tiles, streams: () => streams, setTileOffline, AutoFill };
 
   function paintBehind(t) {
     if (!t?.behindEl || !t.player) return;
@@ -2942,6 +3064,7 @@
     const i = streamInfo.get(t.stream.platform === 'kick' ? 'kick:' + t.stream.id : t.stream.id);
     if (i && !i.live) { el.hidden = false; el.append(h('div', { class: 'ti-meta', text: 'Offline' })); return; }
     if (i) {
+      if (i.game) t.lastGame = i.game;
       el.append(
         h('div', { class: 'ti-title', text: i.title || '', title: i.title || '' }),
         h('div', { class: 'ti-meta' },

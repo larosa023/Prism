@@ -370,6 +370,12 @@
             <select data-setting="duckLevel" data-number>
               <option value="0.1">10%</option><option value="0.2">20%</option><option value="0.3">30%</option><option value="0.5">50%</option>
             </select></label>
+          <label class="row"><span><b>Fill offline tiles</b><small>When a streamer goes offline while you watch, their tile switches to the most-watched live channel you follow (one in the same game first). You get a button to switch back when they're live again. Streams that were already offline when you added them are left alone.</small></span>
+            <input type="checkbox" class="switch" data-setting="autoFill"></label>
+          <label class="row"><span><b>Wait before filling</b><small>Streamers often come back after a quick restart.</small></span>
+            <select data-setting="autoFillDelay" data-number>
+              <option value="60">1 minute</option><option value="120">2 minutes</option><option value="300">5 minutes</option><option value="600">10 minutes</option>
+            </select></label>
         </div>
 
         <div class="card">
